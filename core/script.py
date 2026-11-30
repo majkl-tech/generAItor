@@ -9,7 +9,7 @@ def vytvor_scenar(tema: str) -> dict:
     client = Groq(api_key=os.environ["GROQ_API_KEY"])
 
     odpoved = client.chat.completions.create(
-        model="llama-3.3-70b-versatile",
+        model="llama-3.1-8b-instant",
         messages=[
             {
                 "role": "system",
