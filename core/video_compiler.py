@@ -30,8 +30,9 @@ vystup = os.path.join(root_dir, "video.mp4")
 SIRKA, VYSKA = 1080, 1920
 FPS = 30
 DELKA = 15              # délka videa v sekundách
-SIRKA_MAPY = 1020       # mapa skoro přes celou šířku
-ZTMAVENI = 0.55         # 0 = pozadí beze změny, 1 = úplně černé
+SIRKA_MAPY = 1080       # mapa přes celou šířku videa
+ZTMAVENI = 0.45         # 0 = pozadí beze změny, 1 = úplně černé
+ROZOSTRENI = 20         # síla rozostření pozadí (0 = ostré)
 HLASITOST = 0.8         # hlasitost hudby
 
 # Písmo s diakritikou (první, které existuje)
@@ -40,9 +41,6 @@ FONTY = [
     "C:/Windows/Fonts/arialbd.ttf",                             # Windows
     "/System/Library/Fonts/Supplemental/Arial Bold.ttf",       # macOS
 ]
-
-# Mikrostáty na mapě nejsou vidět -> nepočítají se do min/max v legendě
-MIKROSTATY = {"AD", "LI", "MC", "SM", "VA"}
 
 PRIPONY_VIDEA = (".mp4", ".mov", ".webm", ".mkv")
 PRIPONY_HUDBY = (".mp3", ".wav", ".m4a", ".ogg")
@@ -89,39 +87,12 @@ def pruhledna_mapa(zdroj, cil):
         f.write(svg)
 
 
-def legenda_svg(cesta, data, sirka=SIRKA_MAPY, vyska=36):
-    """Pruh s barevným přechodem od nejmenší po největší hodnotu."""
-    barvy = [c["color"] for c in sorted(data["countries"], key=lambda c: c["value"])]
-    krok = max(1, len(barvy) // 10)
-    vybrane = barvy[::krok] + [barvy[-1]]
-    stops = "".join(
-        f'<stop offset="{i / (len(vybrane) - 1):.3f}" stop-color="{b}"/>'
-        for i, b in enumerate(vybrane)
-    )
-    svg = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{sirka}" height="{vyska}">'
-        f'<defs><linearGradient id="g">{stops}</linearGradient></defs>'
-        f'<rect width="{sirka}" height="{vyska}" rx="{vyska // 2}" fill="url(#g)"/></svg>'
-    )
-    with open(cesta, "w", encoding="utf-8") as f:
-        f.write(svg)
-
-
 def najdi_font():
     for f in FONTY:
         if os.path.exists(f):
             # FFmpeg: dvojtečku (C:) je potřeba escapovat
             return f.replace("\\", "/").replace(":", "\\:")
     return None
-
-
-def cislo(v):
-    """Hezký zápis čísla: 1 234,5 místo 1234.5."""
-    if abs(v) >= 100 or v == int(v):
-        text = f"{v:,.0f}"
-    else:
-        text = f"{v:,.1f}"
-    return text.replace(",", " ").replace(".", ",")
 
 
 def text_filtr(soubor, font, velikost, y, vstup, vystup_stitek, od=0.0, box=True):
@@ -157,95 +128,71 @@ def vytvor_video(data):
         mapa_png = os.path.join(tmp, "mapa.png")
         pruhledna_mapa(mapa_svg, mapa_bez_more)
         svg_na_png(mapa_bez_more, mapa_png, SIRKA_MAPY)
+        vyska_mapy = int(subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "stream=height",
+             "-of", "default=nw=1:nk=1", mapa_png],
+            capture_output=True, text=True, check=True).stdout.strip())
 
-        leg_svg = os.path.join(tmp, "legenda.svg")
-        leg_png = os.path.join(tmp, "legenda.png")
-        legenda_svg(leg_svg, data)
-        svg_na_png(leg_svg, leg_png, SIRKA_MAPY)
-
-        # Texty do souborů
-        hodnoty = [c["value"] for c in data["countries"] if c["code"] not in MIKROSTATY]
+        # Texty: nadpis nahoře, pod mapou co číslo znamená
         radky = textwrap.wrap(data["title"].upper(), 18) or [" "]
-        texty = {f"nadpis{i}": r for i, r in enumerate(radky)}
-        # Pod legendou: co číslo znamená, např. "Míra nezaměstnanosti (%)"
         popis = data.get("popis", "")
         jednotka = data.get("unit", "")
         vysvetlivka = f"{popis} ({jednotka})" if popis and jednotka else (popis or jednotka or " ")
-        radky_popisu = textwrap.wrap(vysvetlivka, 34) or [" "]
+        radky_popisu = textwrap.wrap(vysvetlivka, 30) or [" "]
+        if any(c.get("odhad") for c in data["countries"]):
+            radky_popisu.append("~ = odhad")
+
+        texty = {f"nadpis{i}": r for i, r in enumerate(radky)}
         texty.update({f"popis{i}": r for i, r in enumerate(radky_popisu)})
-        texty.update({
-            "min": cislo(min(hodnoty)),
-            "max": cislo(max(hodnoty)),
-            "zdroj": data.get("zdroj", "") or " ",
-            "bez_dat": "šedě = bez dat" if data.get("bez_dat") else " ",
-        })
         soubory = {}
         for k, v in texty.items():
             soubory[k] = os.path.join(tmp, f"{k}.txt")
             with open(soubory[k], "w", encoding="utf-8") as f:
                 f.write(v)
 
-        # Rozložení: nadpis nahoře, mapa uprostřed, legenda pod ní
-        y_mapa = 260 + len(radky) * 95
-        vyska_mapy = int(subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "stream=height",
-             "-of", "default=nw=1:nk=1", mapa_png],
-            capture_output=True, text=True, check=True).stdout.strip())
-        y_legenda = min(y_mapa + vyska_mapy + 70, VYSKA - 330)
-        x_okraj = (SIRKA - SIRKA_MAPY) // 2
+        # Rozložení: celý blok (nadpis + mapa + popis) svisle na střed
+        RADEK_NADPISU, RADEK_POPISU = 95, 58
+        vyska_pruhu = len(radky) * RADEK_NADPISU + 50
+        vyska_bloku = vyska_pruhu + 50 + vyska_mapy + 40 + len(radky_popisu) * RADEK_POPISU
+        horni = max(110, (VYSKA - vyska_bloku) // 2)
+        y_pruh = horni
+        y_mapa = y_pruh + vyska_pruhu + 50
+        y_popis = y_mapa + vyska_mapy + 40
 
-        # Nadpis: každý řádek zvlášť, aby byl vycentrovaný
-        nadpis = []
-        posledni = "v2"
-        for i in range(len(radky)):
-            dalsi = f"n{i}"
-            nadpis.append(text_filtr(soubory[f"nadpis{i}"], font, 70, 180 + i * 95,
-                                     posledni, dalsi, box=False))
-            posledni = dalsi
-
-        # Popis pod legendou: taky každý řádek zvlášť
-        popis_filtry = []
-        posledni_popis = "v3"
-        for i in range(len(radky_popisu)):
-            dalsi = "v4" if i == len(radky_popisu) - 1 else f"p{i}"
-            popis_filtry.append(text_filtr(soubory[f"popis{i}"], font, 40, y_legenda + 105 + i * 54,
-                                           posledni_popis, dalsi, od=1.0, box=False))
-            posledni_popis = dalsi
-
-        filtr = ";".join([
-            # pozadí: přiříznout na 1080x1920, ztmavit
+        filtry = [
+            # pozadí: přiříznout na 1080x1920, rozostřit, ztmavit, pruh pod nadpisem
             f"[0:v]scale={SIRKA}:{VYSKA}:force_original_aspect_ratio=increase,"
             f"crop={SIRKA}:{VYSKA},fps={FPS},"
-            f"drawbox=x=0:y=0:w=iw:h=ih:color=black@{ZTMAVENI}:t=fill,"
-            f"drawbox=x=0:y=140:w=iw:h={len(radky) * 95 + 60}:color=black@0.45:t=fill[bg]",
+            + (f"boxblur=luma_radius={ROZOSTRENI}:luma_power=2," if ROZOSTRENI else "")
+            + f"drawbox=x=0:y=0:w=iw:h=ih:color=black@{ZTMAVENI}:t=fill,"
+            f"drawbox=x=0:y={y_pruh}:w=iw:h={vyska_pruhu}:color=black@0.45:t=fill[bg]",
             # mapa: plynulé objevení
             "[1:v]format=rgba,fade=t=in:st=0.3:d=0.6:alpha=1[mapa]",
-            f"[bg][mapa]overlay=(W-w)/2:{y_mapa}[v1]",
-            "[2:v]format=rgba,fade=t=in:st=0.9:d=0.5:alpha=1[leg]",
-            f"[v1][leg]overlay={x_okraj}:{y_legenda}[v2]",
-            *nadpis,
-            f"[{posledni}]null[v3]",
-            *popis_filtry,
-            text_filtr(soubory["min"], font, 40, y_legenda + 50, "v4", "v5", od=1.0, box=False)
-            .replace("x=(w-text_w)/2", f"x={x_okraj}"),
-            text_filtr(soubory["max"], font, 40, y_legenda + 50, "v5", "v6", od=1.0, box=False)
-            .replace("x=(w-text_w)/2", f"x={SIRKA - x_okraj}-text_w"),
-            text_filtr(soubory["bez_dat"], font, 32, y_legenda + 120 + len(radky_popisu) * 54,
-                       "v6", "v7", od=1.0, box=False),
-            text_filtr(soubory["zdroj"], font, 30, VYSKA - 150, "v7", "v8", od=1.0, box=False),
-            # hudba: hlasitost, zesílení na začátku a zeslabení na konci
-            f"[3:a]volume={HLASITOST},afade=t=in:d=0.5,"
-            f"afade=t=out:st={DELKA - 1.5}:d=1.5[a]",
-        ])
+            f"[bg][mapa]overlay=(W-w)/2:{y_mapa}[v0]",
+        ]
+        posledni = "v0"
+        for i in range(len(radky)):
+            dalsi = f"n{i}"
+            filtry.append(text_filtr(soubory[f"nadpis{i}"], font, 72, y_pruh + 30 + i * RADEK_NADPISU,
+                                     posledni, dalsi, box=False))
+            posledni = dalsi
+        for i, r in enumerate(radky_popisu):
+            dalsi = f"p{i}"
+            velikost = 34 if r == "~ = odhad" else 44
+            filtry.append(text_filtr(soubory[f"popis{i}"], font, velikost, y_popis + i * RADEK_POPISU,
+                                     posledni, dalsi, od=1.0, box=False))
+            posledni = dalsi
+        # hudba: hlasitost, zesílení na začátku a zeslabení na konci
+        filtry.append(f"[2:a]volume={HLASITOST},afade=t=in:d=0.5,"
+                      f"afade=t=out:st={DELKA - 1.5}:d=1.5[a]")
 
         cmd = [
             "ffmpeg", "-y", "-loglevel", "error",
             "-ss", f"{start_pozadi:.2f}", "-stream_loop", "-1", "-i", pozadi,
             "-loop", "1", "-i", mapa_png,
-            "-loop", "1", "-i", leg_png,
             "-ss", f"{start_hudby:.2f}", "-i", hudba,
-            "-filter_complex", filtr,
-            "-map", "[v8]", "-map", "[a]",       # zvuk z pozadí se nepoužije
+            "-filter_complex", ";".join(filtry),
+            "-map", f"[{posledni}]", "-map", "[a]",       # zvuk z pozadí se nepoužije
             "-t", str(DELKA),
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
             "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
