@@ -17,8 +17,7 @@ SYSTEM_PROMPT = (
     "{\n"
     '  "title": str,\n'
     '  "unit": str,\n'
-    '  "countries": [{"code": str, "name": str, "value": number}],\n'
-
+    '  "countries": [{"code": str, "name": str, "value": number}]\n'
     "}\n"
     "Pravidla:\n"
     "- title je krátký název videa, unit je jednotka hodnot (např. 'mil. obyvatel').\n"
@@ -42,8 +41,6 @@ def _uprav_scenar(scenar: dict) -> dict:
             countries.append(
                 {"code": code, "name": str(c.get("name", code)), "value": value}
             )
-
-    kody = {c["code"] for c in countries}
 
     return {
         "title": str(scenar.get("title", "")),
@@ -69,4 +66,16 @@ def vytvor_seznam_zemi(tema: str) -> dict:
         temperature=0.7,
     )
 
-    return json.loads(odpoved.choices[0].message.content)
+    return _uprav_scenar(json.loads(odpoved.choices[0].message.content))
+
+
+if __name__ == "__main__":
+    data = vytvor_seznam_zemi("Populace evropských zemí")
+
+    # uložit pro další krok (SVGeditor.py)
+    with open("data.json", "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+    print(data["title"], f"({data['unit']})", len(data["countries"]), "států")
+    for c in data["countries"]:
+        print(" ", c["code"], c["name"], c["value"])

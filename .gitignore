@@ -15,3 +15,7 @@ __pycache__/
 .env
 *.env
 __pycache__/
+
+# Vygenerované soubory
+data.json
+assets/output.svg
