@@ -175,12 +175,12 @@ def misto_pro_popisek(casti, okno):
 
 
 def text_hodnoty(v):
-    """Krátký zápis čísla: 1 234 / 45,3 / 7."""
+    """Krátký zápis čísla anglicky: 1,234 / 45.3 / 7."""
     if abs(v) >= 100:
-        return f"{v:,.0f}".replace(",", " ")
+        return f"{v:,.0f}"
     if v == int(v):
         return f"{v:.0f}"
-    return f"{v:.1f}".replace(".", ",")
+    return f"{v:.1f}"
 
 
 def je_svetla(barva):
@@ -272,7 +272,7 @@ def obarvi_mapu(data):
 
     if POPISKY:
         pocet = pridej_popisky(root, zobrazene, data, (x, y, w, h))
-        print(f"Popisky s hodnotou: {pocet} států")
+        print(f"Value labels: {pocet} countries")
 
     ET.register_namespace("", "http://www.w3.org/2000/svg")
     tree.write(output_file, encoding="utf-8", xml_declaration=True)
@@ -285,6 +285,6 @@ if __name__ == "__main__":
         data = json.load(f)
 
     nenalezeno = obarvi_mapu(data)
-    print("Mapa uložena:", os.path.normpath(output_file))
+    print("Map saved:", os.path.normpath(output_file))
     if nenalezeno:
-        print("Na mapě chybí (mikrostáty):", ", ".join(sorted(nenalezeno)))
+        print("Not on the map (microstates):", ", ".join(sorted(nenalezeno)))

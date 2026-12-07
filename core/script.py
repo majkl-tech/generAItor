@@ -10,21 +10,21 @@ from eurostat import DATASETY, nacti
 
 # Všechny evropské státy + Turecko a Kavkaz (ISO 3166-1 alpha-2), stejné jako id států v SVG mapě
 EVROPA = {
-    "AL": "Albánie", "AD": "Andorra", "AT": "Rakousko", "BY": "Bělorusko",
-    "BE": "Belgie", "BA": "Bosna a Hercegovina", "BG": "Bulharsko",
-    "HR": "Chorvatsko", "CY": "Kypr", "CZ": "Česko", "DK": "Dánsko",
-    "EE": "Estonsko", "FI": "Finsko", "FR": "Francie", "DE": "Německo",
-    "GR": "Řecko", "HU": "Maďarsko", "IS": "Island", "IE": "Irsko",
-    "IT": "Itálie", "XK": "Kosovo", "LV": "Lotyšsko", "LI": "Lichtenštejnsko",
-    "LT": "Litva", "LU": "Lucembursko", "MT": "Malta", "MD": "Moldavsko",
-    "MC": "Monako", "ME": "Černá Hora", "NL": "Nizozemsko",
-    "MK": "Severní Makedonie", "NO": "Norsko", "PL": "Polsko",
-    "PT": "Portugalsko", "RO": "Rumunsko", "RU": "Rusko", "SM": "San Marino",
-    "RS": "Srbsko", "SK": "Slovensko", "SI": "Slovinsko", "ES": "Španělsko",
-    "SE": "Švédsko", "CH": "Švýcarsko", "UA": "Ukrajina",
-    "GB": "Spojené království", "VA": "Vatikán",
+    "AL": "Albania", "AD": "Andorra", "AT": "Austria", "BY": "Belarus",
+    "BE": "Belgium", "BA": "Bosnia and Herzegovina", "BG": "Bulgaria",
+    "HR": "Croatia", "CY": "Cyprus", "CZ": "Czechia", "DK": "Denmark",
+    "EE": "Estonia", "FI": "Finland", "FR": "France", "DE": "Germany",
+    "GR": "Greece", "HU": "Hungary", "IS": "Iceland", "IE": "Ireland",
+    "IT": "Italy", "XK": "Kosovo", "LV": "Latvia", "LI": "Liechtenstein",
+    "LT": "Lithuania", "LU": "Luxembourg", "MT": "Malta", "MD": "Moldova",
+    "MC": "Monaco", "ME": "Montenegro", "NL": "Netherlands",
+    "MK": "North Macedonia", "NO": "Norway", "PL": "Poland",
+    "PT": "Portugal", "RO": "Romania", "RU": "Russia", "SM": "San Marino",
+    "RS": "Serbia", "SK": "Slovakia", "SI": "Slovenia", "ES": "Spain",
+    "SE": "Sweden", "CH": "Switzerland", "UA": "Ukraine",
+    "GB": "United Kingdom", "VA": "Vatican City",
     # Turecko a Kavkaz
-    "TR": "Turecko", "GE": "Gruzie", "AM": "Arménie", "AZ": "Ázerbájdžán",
+    "TR": "Turkey", "GE": "Georgia", "AM": "Armenia", "AZ": "Azerbaijan",
 }
 
 # Mikrostáty na mapě nejsou vidět, proto se nepočítají do rozsahu barev
@@ -47,19 +47,19 @@ PALETY = {
 }
 
 SYSTEM_PROMPT = (
-    "Jsi scenárista krátkých videí o statistikách v Evropě. Dostaneš skutečná "
-    "data z Eurostatu. Odpovídej POUZE validním JSON v tomto tvaru:\n"
-    '{"title": str, "paleta": str, "odhady": {"KÓD": number}}\n'
-    "Pravidla:\n"
-    "- title je krátký, poutavý název videa v češtině (nejvýš 45 znaků), "
-    "který diváka zaujme, např. otázkou. NEPIŠ do něj jednotku ani čísla v závorce.\n"
-    "- paleta je název barevné palety, která se nejlépe hodí k tématu "
-    "(např. voda -> Moře, peníze nebo teplo -> Plamen, příroda -> Tropy). "
-    "Vyber přesně jeden z: " + ", ".join(PALETY) + ".\n"
-    "- odhady: pro KAŽDÝ stát ze seznamu 'Chybí data' odhadni co nejrealističtější "
-    "hodnotu ve stejné jednotce. Vycházej ze svých znalostí o daném státu a z hodnot "
-    "podobných sousedních států. Klíč je kód státu, hodnota je číslo.\n"
-    "- Nic dalšího kromě JSON nepiš."
+    "You write short viral videos about statistics in Europe. You get real "
+    "data from Eurostat. Reply ONLY with valid JSON in this format:\n"
+    '{"title": str, "paleta": str, "odhady": {"CODE": number}}\n'
+    "Rules:\n"
+    "- title is a short, catchy video title in ENGLISH (max 45 characters) "
+    "that hooks the viewer, e.g. a question. Do NOT put the unit or numbers in brackets in it.\n"
+    "- paleta is the name of the colour palette that best fits the topic "
+    "(e.g. water -> Moře, money or heat -> Plamen, nature -> Tropy). "
+    "Pick exactly one of: " + ", ".join(PALETY) + ".\n"
+    "- odhady: for EVERY country in the 'Missing data' list, estimate the most "
+    "realistic value in the same unit, based on your knowledge of that country and "
+    "the values of similar neighbouring countries. Key is the country code, value is a number.\n"
+    "- Write nothing except the JSON."
 )
 
 
@@ -101,13 +101,13 @@ def nacti_data():
         try:
             hodnoty = nacti(dataset, set(EVROPA), od_roku)
         except Exception as chyba:
-            print(f"Eurostat {dataset['kod']}: chyba ({chyba}), zkouším jinou sadu")
+            print(f"Eurostat {dataset['kod']}: error ({chyba}), trying another dataset")
             continue
         viditelne = [k for k in hodnoty if k not in MIKROSTATY]
         if len(viditelne) >= MIN_STATU:
             return dataset, hodnoty
-        print(f"Eurostat {dataset['kod']}: jen {len(viditelne)} států, zkouším jinou sadu")
-    raise RuntimeError("Z Eurostatu se nepodařilo načíst žádnou datovou sadu")
+        print(f"Eurostat {dataset['kod']}: only {len(viditelne)} countries, trying another dataset")
+    raise RuntimeError("Could not load any dataset from Eurostat")
 
 
 def _rozumny_odhad(v, znama):
@@ -126,9 +126,9 @@ def zeptej_se_groqu(dataset, hodnoty, chybi):
     znama = {k: v for k, (v, _) in hodnoty.items()}
     seznam = ", ".join(f"{k} ({EVROPA[k]}) {v:g}" for k, v in sorted(znama.items(), key=lambda kv: kv[1]))
     zadani = (
-        f"Téma: {dataset['popis']} (jednotka: {dataset['jednotka']}).\n"
-        f"Skutečná data Eurostatu (od nejmenší hodnoty): {seznam}.\n"
-        f"Chybí data: {', '.join(f'{k} ({EVROPA[k]})' for k in chybi) or 'žádné'}.\n"
+        f"Topic: {dataset['popis']} (unit: {dataset['jednotka']}).\n"
+        f"Real Eurostat data (from lowest value): {seznam}.\n"
+        f"Missing data: {', '.join(f'{k} ({EVROPA[k]})' for k in chybi) or 'none'}.\n"
     )
     title, paleta, odhady = dataset["popis"], "", {}
     try:
@@ -153,7 +153,7 @@ def zeptej_se_groqu(dataset, hodnoty, chybi):
             except (TypeError, ValueError):
                 pass
     except Exception as chyba:
-        print("Groq selhal, použije se popis datové sady:", chyba)
+        print("Groq failed, using the dataset description instead:", chyba)
     if paleta not in PALETY:
         paleta = random.choice(list(PALETY))
 
@@ -161,7 +161,7 @@ def zeptej_se_groqu(dataset, hodnoty, chybi):
     median = sorted(znama.values())[len(znama) // 2]
     for kod in chybi:
         if kod not in odhady:
-            print(f"Odhad pro {kod} chybí, použije se medián {median:g}")
+            print(f"No estimate for {kod}, using the median {median:g}")
             odhady[kod] = median
     return title, paleta, odhady
 
@@ -190,7 +190,7 @@ def vytvor_seznam_zemi():
         "title": title,
         "unit": dataset["jednotka"],
         "popis": dataset["popis"],
-        "zdroj": f"Zdroj: Eurostat ({dataset['kod']}), {rok}; odhad pro {', '.join(chybi) or '-'}",
+        "zdroj": f"Source: Eurostat ({dataset['kod']}), {rok}; estimated: {', '.join(chybi) or '-'}",
         "dataset": dataset["kod"],
         "paleta": paleta,
         "color_min": PALETY[paleta][0],
@@ -209,7 +209,7 @@ if __name__ == "__main__":
 
     print(data["title"], f"({data['unit']})")
     print(data["popis"], "|", data["zdroj"])
-    print(f"{len(data['countries'])} států, odhadnuté: {', '.join(data['odhadnute']) or '-'}",
-          "| paleta", data["paleta"])
+    print(f"{len(data['countries'])} countries, estimated: {', '.join(data['odhadnute']) or '-'}",
+          "| palette", data["paleta"])
     for c in sorted(data["countries"], key=lambda c: c["value"]):
-        print(" ", c["code"], c["color"], c["name"], c["value"], "odhad" if c["odhad"] else c["obdobi"])
+        print(" ", c["code"], c["color"], c["name"], c["value"], "estimate" if c["odhad"] else c["obdobi"])

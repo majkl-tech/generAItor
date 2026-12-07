@@ -3,8 +3,8 @@
 Každá datová sada má:
   kod      – kód tabulky v Eurostatu
   filtr    – výběr řádků (pohlaví, jednotka...), aby na každý stát připadla jedna hodnota
-  popis    – co číslo znamená (česky, pro Groq a do videa)
-  jednotka – jednotka do videa
+  popis    – co číslo znamená (anglicky, pro Groq a do data.json)
+  jednotka – jednotka (anglicky)
   nasob    – volitelně: hodnotu vynásobit (např. 1e-6 -> miliony)
 """
 import json
@@ -15,36 +15,36 @@ API = "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/"
 
 DATASETY = [
     {"kod": "nrg_ind_ren", "filtr": {"nrg_bal": "REN", "unit": "PC"},
-     "popis": "Podíl obnovitelných zdrojů na spotřebě energie", "jednotka": "%"},
+     "popis": "Share of renewable energy in energy consumption", "jednotka": "%"},
     {"kod": "demo_mlexpec", "filtr": {"sex": "T", "age": "Y_LT1", "unit": "YR"},
-     "popis": "Naděje dožití při narození", "jednotka": "let"},
+     "popis": "Life expectancy at birth", "jednotka": "years"},
     {"kod": "une_rt_a", "filtr": {"age": "Y15-74", "sex": "T", "unit": "PC_ACT"},
-     "popis": "Míra nezaměstnanosti", "jednotka": "%"},
+     "popis": "Unemployment rate", "jednotka": "%"},
     {"kod": "road_eqs_carhab", "filtr": {"unit": "NR"},
-     "popis": "Počet osobních aut na 1000 obyvatel", "jednotka": "aut na 1000 obyvatel"},
+     "popis": "Passenger cars per 1,000 people", "jednotka": "cars per 1,000 people"},
     {"kod": "demo_find", "filtr": {"indic_de": "TOTFERRT"},
-     "popis": "Průměrný počet dětí na jednu ženu", "jednotka": "dětí na ženu"},
+     "popis": "Average number of children per woman", "jednotka": "children per woman"},
     {"kod": "demo_find", "filtr": {"indic_de": "AGEMOTH1"},
-     "popis": "Průměrný věk matky při narození prvního dítěte", "jednotka": "let"},
+     "popis": "Average age of mothers at first birth", "jednotka": "years"},
     {"kod": "env_wasmun", "filtr": {"wst_oper": "GEN", "unit": "KG_HAB"},
-     "popis": "Komunální odpad na obyvatele za rok", "jednotka": "kg na osobu"},
+     "popis": "Municipal waste per person per year", "jednotka": "kg per person"},
     {"kod": "earn_mw_cur", "filtr": {"currency": "EUR"},
-     "popis": "Minimální mzda za měsíc", "jednotka": "€ měsíčně"},
+     "popis": "Monthly minimum wage", "jednotka": "€ per month"},
     {"kod": "yth_demo_030", "filtr": {"sex": "T", "unit": "AVG"},
-     "popis": "Průměrný věk, kdy mladí odcházejí od rodičů", "jednotka": "let"},
+     "popis": "Average age young people leave their parents' home", "jednotka": "years"},
     {"kod": "ilc_peps01n", "filtr": {"sex": "T", "age": "TOTAL", "unit": "PC"},
-     "popis": "Podíl lidí ohrožených chudobou nebo sociálním vyloučením", "jednotka": "%"},
+     "popis": "Share of people at risk of poverty or social exclusion", "jednotka": "%"},
     {"kod": "edat_lfse_03", "filtr": {"isced11": "ED5-8", "age": "Y25-34", "sex": "T", "unit": "PC"},
-     "popis": "Podíl vysokoškoláků ve věku 25–34 let", "jednotka": "%"},
+     "popis": "Share of university graduates aged 25–34", "jednotka": "%"},
     {"kod": "tour_occ_ninat", "filtr": {"c_resid": "TOTAL", "unit": "NR", "nace_r2": "I551-I553"},
-     "popis": "Počet nocí strávených turisty v ubytování za rok", "jednotka": "mil. nocí",
+     "popis": "Nights spent by tourists in accommodation per year", "jednotka": "million nights",
      "nasob": 1e-6},
     {"kod": "prc_ppp_ind", "filtr": {"na_item": "PLI_EU27_2020", "ppp_cat": "GDP"},
-     "popis": "Cenová hladina – jak drahá je země (průměr EU = 100)", "jednotka": "EU = 100"},
+     "popis": "Price level – how expensive the country is (EU average = 100)", "jednotka": "EU = 100"},
     {"kod": "prc_hicp_aind", "filtr": {"coicop": "CP00", "unit": "RCH_A_AVG"},
-     "popis": "Roční inflace", "jednotka": "%"},
+     "popis": "Annual inflation", "jednotka": "%"},
     {"kod": "isoc_ci_ifp_iu", "filtr": {"ind_type": "IND_TOTAL", "indic_is": "I_ILT12", "unit": "PC_IND"},
-     "popis": "Podíl lidí, kteří za poslední rok použili internet", "jednotka": "%"},
+     "popis": "Share of people who used the internet in the last year", "jednotka": "%"},
 ]
 
 # Eurostat používá jiné kódy než ISO pro Řecko a Británii

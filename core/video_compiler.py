@@ -112,8 +112,8 @@ def text_filtr(soubor, font, velikost, y, vstup, vystup_stitek, od=0.0, box=True
 def vytvor_video(data):
     pozadi = nahodny_soubor(slozka_pozadi, PRIPONY_VIDEA)
     hudba = nahodny_soubor(slozka_hudba, PRIPONY_HUDBY)
-    print("Pozadí:", os.path.basename(pozadi))
-    print("Hudba: ", os.path.basename(hudba))
+    print("Background:", os.path.basename(pozadi))
+    print("Music:     ", os.path.basename(hudba))
 
     # Náhodný začátek v pozadí i v hudbě, ať nejsou videa stejná
     delka_pozadi = delka_souboru(pozadi)
@@ -133,31 +133,22 @@ def vytvor_video(data):
              "-of", "default=nw=1:nk=1", mapa_png],
             capture_output=True, text=True, check=True).stdout.strip())
 
-        # Texty: nadpis nahoře, pod mapou co číslo znamená
+        # Ve videu je jen nadpis a mapa
         radky = textwrap.wrap(data["title"].upper(), 18) or [" "]
-        popis = data.get("popis", "")
-        jednotka = data.get("unit", "")
-        vysvetlivka = f"{popis} ({jednotka})" if popis and jednotka else (popis or jednotka or " ")
-        radky_popisu = textwrap.wrap(vysvetlivka, 30) or [" "]
-        if any(c.get("odhad") for c in data["countries"]):
-            radky_popisu.append("~ = odhad")
-
         texty = {f"nadpis{i}": r for i, r in enumerate(radky)}
-        texty.update({f"popis{i}": r for i, r in enumerate(radky_popisu)})
         soubory = {}
         for k, v in texty.items():
             soubory[k] = os.path.join(tmp, f"{k}.txt")
             with open(soubory[k], "w", encoding="utf-8") as f:
                 f.write(v)
 
-        # Rozložení: celý blok (nadpis + mapa + popis) svisle na střed
-        RADEK_NADPISU, RADEK_POPISU = 95, 58
+        # Rozložení: blok (nadpis + mapa) svisle na střed
+        RADEK_NADPISU = 95
         vyska_pruhu = len(radky) * RADEK_NADPISU + 50
-        vyska_bloku = vyska_pruhu + 50 + vyska_mapy + 40 + len(radky_popisu) * RADEK_POPISU
+        vyska_bloku = vyska_pruhu + 50 + vyska_mapy
         horni = max(110, (VYSKA - vyska_bloku) // 2)
         y_pruh = horni
         y_mapa = y_pruh + vyska_pruhu + 50
-        y_popis = y_mapa + vyska_mapy + 40
 
         filtry = [
             # pozadí: přiříznout na 1080x1920, rozostřit, ztmavit, pruh pod nadpisem
@@ -175,12 +166,6 @@ def vytvor_video(data):
             dalsi = f"n{i}"
             filtry.append(text_filtr(soubory[f"nadpis{i}"], font, 72, y_pruh + 30 + i * RADEK_NADPISU,
                                      posledni, dalsi, box=False))
-            posledni = dalsi
-        for i, r in enumerate(radky_popisu):
-            dalsi = f"p{i}"
-            velikost = 34 if r == "~ = odhad" else 44
-            filtry.append(text_filtr(soubory[f"popis{i}"], font, velikost, y_popis + i * RADEK_POPISU,
-                                     posledni, dalsi, od=1.0, box=False))
             posledni = dalsi
         # hudba: hlasitost, zesílení na začátku a zeslabení na konci
         filtry.append(f"[2:a]volume={HLASITOST},afade=t=in:d=0.5,"
@@ -209,4 +194,4 @@ if __name__ == "__main__":
         data = json.load(f)
 
     vytvor_video(data)
-    print("Video uloženo:", vystup)
+    print("Video saved:", vystup)
