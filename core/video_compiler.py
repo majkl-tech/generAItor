@@ -128,7 +128,7 @@ def text_filtr(soubor, font, velikost, y, vstup, vystup_stitek, od=0.0, box=True
     """drawtext filtr, který čte text ze souboru (kvůli diakritice a uvozovkám)."""
     cesta = soubor.replace("\\", "/").replace(":", "\\:")
     f = (f"drawtext=textfile='{cesta}':fontcolor=white:fontsize={velikost}"
-         f":x=(w-text_w)/2:y={y}:line_spacing=14"
+         f":x=(w-text_w)/2:y={y}:line_spacing=14:expansion=none"
          f":borderw=4:bordercolor=black@0.6"
          f":alpha='if(lt(t,{od}),0,min(1,(t-{od})/0.4))'")
     if font:
@@ -167,10 +167,17 @@ def vytvor_video(data):
         hodnoty = [c["value"] for c in data["countries"] if c["code"] not in MIKROSTATY]
         radky = textwrap.wrap(data["title"].upper(), 18) or [" "]
         texty = {f"nadpis{i}": r for i, r in enumerate(radky)}
+        # Pod legendou: co číslo znamená, např. "Míra nezaměstnanosti (%)"
+        popis = data.get("popis", "")
+        jednotka = data.get("unit", "")
+        vysvetlivka = f"{popis} ({jednotka})" if popis and jednotka else (popis or jednotka or " ")
+        radky_popisu = textwrap.wrap(vysvetlivka, 34) or [" "]
+        texty.update({f"popis{i}": r for i, r in enumerate(radky_popisu)})
         texty.update({
-            "jednotka": data.get("unit", "") or " ",
             "min": cislo(min(hodnoty)),
             "max": cislo(max(hodnoty)),
+            "zdroj": data.get("zdroj", "") or " ",
+            "bez_dat": "šedě = bez dat" if data.get("bez_dat") else " ",
         })
         soubory = {}
         for k, v in texty.items():
@@ -196,6 +203,15 @@ def vytvor_video(data):
                                      posledni, dalsi, box=False))
             posledni = dalsi
 
+        # Popis pod legendou: taky každý řádek zvlášť
+        popis_filtry = []
+        posledni_popis = "v3"
+        for i in range(len(radky_popisu)):
+            dalsi = "v4" if i == len(radky_popisu) - 1 else f"p{i}"
+            popis_filtry.append(text_filtr(soubory[f"popis{i}"], font, 40, y_legenda + 105 + i * 54,
+                                           posledni_popis, dalsi, od=1.0, box=False))
+            posledni_popis = dalsi
+
         filtr = ";".join([
             # pozadí: přiříznout na 1080x1920, ztmavit
             f"[0:v]scale={SIRKA}:{VYSKA}:force_original_aspect_ratio=increase,"
@@ -209,11 +225,14 @@ def vytvor_video(data):
             f"[v1][leg]overlay={x_okraj}:{y_legenda}[v2]",
             *nadpis,
             f"[{posledni}]null[v3]",
-            text_filtr(soubory["jednotka"], font, 46, y_legenda + 110, "v3", "v4", od=1.0, box=False),
+            *popis_filtry,
             text_filtr(soubory["min"], font, 40, y_legenda + 50, "v4", "v5", od=1.0, box=False)
             .replace("x=(w-text_w)/2", f"x={x_okraj}"),
             text_filtr(soubory["max"], font, 40, y_legenda + 50, "v5", "v6", od=1.0, box=False)
             .replace("x=(w-text_w)/2", f"x={SIRKA - x_okraj}-text_w"),
+            text_filtr(soubory["bez_dat"], font, 32, y_legenda + 120 + len(radky_popisu) * 54,
+                       "v6", "v7", od=1.0, box=False),
+            text_filtr(soubory["zdroj"], font, 30, VYSKA - 150, "v7", "v8", od=1.0, box=False),
             # hudba: hlasitost, zesílení na začátku a zeslabení na konci
             f"[3:a]volume={HLASITOST},afade=t=in:d=0.5,"
             f"afade=t=out:st={DELKA - 1.5}:d=1.5[a]",
@@ -226,7 +245,7 @@ def vytvor_video(data):
             "-loop", "1", "-i", leg_png,
             "-ss", f"{start_hudby:.2f}", "-i", hudba,
             "-filter_complex", filtr,
-            "-map", "[v6]", "-map", "[a]",       # zvuk z pozadí se nepoužije
+            "-map", "[v8]", "-map", "[a]",       # zvuk z pozadí se nepoužije
             "-t", str(DELKA),
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
             "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",

@@ -2,8 +2,11 @@ import os
 import json
 import random
 import colorsys
+import datetime
 
 from groq import Groq
+
+from eurostat import DATASETY, nacti
 
 # Všechny evropské státy + Turecko a Kavkaz (ISO 3166-1 alpha-2), stejné jako id států v SVG mapě
 EVROPA = {
@@ -24,19 +27,11 @@ EVROPA = {
     "TR": "Turecko", "GE": "Gruzie", "AM": "Arménie", "AZ": "Ázerbájdžán",
 }
 
-# Z těchto oblastí se při každém spuštění náhodně vybere jedna,
-# Groq v ní pak sám vymyslí konkrétní téma -> každé video je jiné.
-OBLASTI = [
-    "ekonomika a peníze", "jídlo a pití", "sport", "příroda a krajina",
-    "počasí a klima", "doprava a cestování", "zdraví a délka života",
-    "vzdělání a školy", "technologie a internet", "kultura a zábava",
-    "bydlení", "práce a platy", "turismus", "zvířata", "energie",
-    "zvyky a životní styl", "historie", "geografie a rozloha",
-]
-
 # Mikrostáty na mapě nejsou vidět, proto se nepočítají do rozsahu barev
-# (jinak by např. Vatikán s mini hodnotou posunul celou škálu)
 MIKROSTATY = {"AD", "LI", "MC", "SM", "VA"}
+
+# Datová sada se použije, jen když má data aspoň pro tolik států
+MIN_STATU = 25
 
 # Vyladěné dvojice barev (nejmenší hodnota -> největší), dobře vidět na
 # tmavém pozadí. Groq vybere jednu podle tématu, Python dopočítá přechod.
@@ -51,28 +46,19 @@ PALETY = {
     "Malina":       ("#FEE440", "#F15BB5"),   # citronová -> malinová
 }
 
-POKUSY = 3   # kolikrát zkusit Groq znovu, když vynechá nějaké státy
-
 SYSTEM_PROMPT = (
-    "Jsi scenárista krátkých videí o statistikách v Evropě. "
-    "Odpovídej POUZE validním JSON v tomto tvaru:\n"
-    "{\n"
-    '  "title": str,\n'
-    '  "unit": str,\n'
-    '  "paleta": str,\n'
-    '  "countries": [{"code": str, "value": number}]\n'
-    "}\n"
+    "Jsi scenárista krátkých videí o statistikách v Evropě. Dostaneš skutečná "
+    "data z Eurostatu. Odpovídej POUZE validním JSON v tomto tvaru:\n"
+    '{"title": str, "paleta": str}\n'
     "Pravidla:\n"
-    "- title je krátký a poutavý název videa, unit je jednotka hodnot "
-    "(např. 'litrů na osobu', '%', 'dní v roce').\n"
-    "- countries MUSÍ obsahovat KAŽDÝ z těchto států, žádný nevynechej: "
-    + ", ".join(sorted(EVROPA)) + ". "
-    "code je přesně jeden z těchto kódů; value je číslo (bez textu a bez jednotky).\n"
+    "- title je krátký, poutavý název videa v češtině (nejvýš 45 znaků), "
+    "který diváka zaujme, např. otázkou. NEPIŠ do něj jednotku ani čísla v závorce.\n"
     "- paleta je název barevné palety, která se nejlépe hodí k tématu "
-    "(např. voda -> Moře, teplo nebo alkohol -> Plamen, příroda -> Tropy). "
+    "(např. voda -> Moře, peníze nebo teplo -> Plamen, příroda -> Tropy). "
     "Vyber přesně jeden z: " + ", ".join(PALETY) + ".\n"
     "- Nic dalšího kromě JSON nepiš."
 )
+
 
 def gradient(t, color_min, color_max):
     """Barva mezi color_min (t=0) a color_max (t=1)."""
@@ -89,100 +75,107 @@ def gradient(t, color_min, color_max):
     return "#%02X%02X%02X" % tuple(round(v * 255) for v in rgb)
 
 
-def _uprav_scenar(scenar: dict) -> dict:
-    """Ošetří odpověď od AI: správné typy, jen evropské státy, dopočítá barvy."""
-    hodnoty = {}
-    for c in scenar.get("countries", []):
-        code = str(c.get("code", "")).strip().upper()
-        try:
-            value = float(c["value"])
-        except (KeyError, TypeError, ValueError):
-            continue
-        if code in EVROPA:
-            hodnoty[code] = value
-
-    paleta = str(scenar.get("paleta", "")).strip()
-    if paleta not in PALETY:
-        paleta = random.choice(list(PALETY))   # Groq poslal nesmysl -> náhodná
+def obarvi(hodnoty, paleta):
+    """Barva podle pořadí, ne podle velikosti hodnoty: státy se rovnoměrně
+    rozloží po celém přechodu, takže mapa je pestrá, i když má jeden stát
+    obří hodnotu. Stejné hodnoty dostanou stejnou barvu."""
     color_min, color_max = PALETY[paleta]
-
-    # Barva podle pořadí, ne podle velikosti hodnoty: státy se rovnoměrně
-    # rozloží po celém přechodu, takže mapa je pestrá, i když má jeden stát
-    # obří hodnotu. Stejné hodnoty dostanou stejnou barvu.
-    # Mikrostáty (na mapě nejsou vidět) se do pořadí nepočítají.
     poradi = sorted({v for k, v in hodnoty.items() if k not in MIKROSTATY})
 
     def pozice(v):
         mensich = sum(1 for x in poradi if x < v)
-        return mensich / (len(poradi) - 1) if len(poradi) > 1 else 0.5
+        return min(mensich / (len(poradi) - 1), 1.0) if len(poradi) > 1 else 0.5
 
-    countries = []
-    for code, value in hodnoty.items():
-        countries.append({
-            "code": code,
-            "name": EVROPA[code],
-            "value": value,
-            "color": gradient(min(pozice(value), 1.0), color_min, color_max),
-        })
-
-    return {
-        "title": str(scenar.get("title", "")),
-        "unit": str(scenar.get("unit", "")),
-        "paleta": paleta,
-        "color_min": color_min,
-        "color_max": color_max,
-        "countries": countries,
-    }
+    return {k: gradient(pozice(v), color_min, color_max) for k, v in hodnoty.items()}
 
 
-def vytvor_seznam_zemi(oblast: str) -> dict:
-    """Zavolá Groq: vymyslí téma z dané oblasti a vrátí všechny státy s hodnotami a barvami."""
-    client = Groq(api_key=os.environ["GROQ_API_KEY"])
+def nacti_data():
+    """Náhodně vybere datovou sadu z Eurostatu, která má dost států.
+    Když jedna selže (výpadek, málo dat), zkusí další."""
+    od_roku = datetime.date.today().year - 6
+    poradi = random.sample(DATASETY, len(DATASETY))
+    for dataset in poradi:
+        try:
+            hodnoty = nacti(dataset, set(EVROPA), od_roku)
+        except Exception as chyba:
+            print(f"Eurostat {dataset['kod']}: chyba ({chyba}), zkouším jinou sadu")
+            continue
+        viditelne = [k for k in hodnoty if k not in MIKROSTATY]
+        if len(viditelne) >= MIN_STATU:
+            return dataset, hodnoty
+        print(f"Eurostat {dataset['kod']}: jen {len(viditelne)} států, zkouším jinou sadu")
+    raise RuntimeError("Z Eurostatu se nepodařilo načíst žádnou datovou sadu")
 
-    nejlepsi = None
-    for pokus in range(1, POKUSY + 1):
+
+def vytvor_nazev(dataset, hodnoty):
+    """Groq napíše poutavý název a vybere paletu. Když selže, použije se popis."""
+    serazene = sorted(hodnoty.items(), key=lambda kv: kv[1][0])
+    ukazka = lambda polozky: ", ".join(f"{EVROPA[k]} {v:g}" for k, (v, _) in polozky)
+    zadani = (
+        f"Téma: {dataset['popis']} (jednotka: {dataset['jednotka']}).\n"
+        f"Nejvyšší hodnoty: {ukazka(serazene[::-1][:3])}.\n"
+        f"Nejnižší hodnoty: {ukazka(serazene[:3])}.\n"
+    )
+    if "CZ" in hodnoty:
+        zadani += f"Česko: {hodnoty['CZ'][0]:g}.\n"
+    try:
+        client = Groq(api_key=os.environ["GROQ_API_KEY"])
         odpoved = client.chat.completions.create(
             model="openai/gpt-oss-120b",
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
-                {
-                    "role": "user",
-                    "content": (
-                        f"Vymysli jedno konkrétní, zajímavé a měřitelné téma statistiky "
-                        f"evropských států z oblasti: {oblast}. Vyhni se úplně běžným "
-                        f"tématům jako počet obyvatel nebo HDP. Pak k němu uveď hodnoty "
-                        f"pro všech {len(EVROPA)} států."
-                    ),
-                },
+                {"role": "user", "content": zadani},
             ],
             response_format={"type": "json_object"},
             temperature=1.0,
         )
-        data = _uprav_scenar(json.loads(odpoved.choices[0].message.content))
+        vysledek = json.loads(odpoved.choices[0].message.content)
+        title = str(vysledek.get("title", "")).strip() or dataset["popis"]
+        paleta = str(vysledek.get("paleta", "")).strip()
+    except Exception as chyba:
+        print("Groq selhal, použije se popis datové sady:", chyba)
+        title, paleta = dataset["popis"], ""
+    if paleta not in PALETY:
+        paleta = random.choice(list(PALETY))
+    return title, paleta
 
-        if nejlepsi is None or len(data["countries"]) > len(nejlepsi["countries"]):
-            nejlepsi = data
-        chybi = set(EVROPA) - {c["code"] for c in data["countries"]}
-        if not chybi:
-            break
-        print(f"Pokus {pokus}: chybí {len(chybi)} států ({', '.join(sorted(chybi))})")
 
-    return nejlepsi
+def vytvor_seznam_zemi():
+    dataset, hodnoty = nacti_data()
+    title, paleta = vytvor_nazev(dataset, hodnoty)
+    barvy = obarvi({k: v for k, (v, _) in hodnoty.items()}, paleta)
+
+    roky = sorted({o[:4] for _, o in hodnoty.values()})
+    rok = roky[-1] if len(roky) == 1 else f"{roky[0]}–{roky[-1]}"
+
+    return {
+        "title": title,
+        "unit": dataset["jednotka"],
+        "popis": dataset["popis"],
+        "zdroj": f"Zdroj: Eurostat ({dataset['kod']}), {rok}",
+        "dataset": dataset["kod"],
+        "paleta": paleta,
+        "color_min": PALETY[paleta][0],
+        "color_max": PALETY[paleta][1],
+        "countries": [
+            {"code": k, "name": EVROPA[k], "value": v, "obdobi": o, "color": barvy[k]}
+            for k, (v, o) in hodnoty.items()
+        ],
+        # státy bez dat se na mapě vykreslí šedě
+        "bez_dat": sorted(set(EVROPA) - set(hodnoty) - MIKROSTATY),
+    }
 
 
 if __name__ == "__main__":
-    oblast = random.choice(OBLASTI)
-    print("Oblast:", oblast)
-
-    data = vytvor_seznam_zemi(oblast)
-    data["oblast"] = oblast
+    data = vytvor_seznam_zemi()
 
     # uložit pro další krok (SVGeditor.py)
     with open("data.json", "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
 
-    print(data["title"], f"({data['unit']})",
-          f"{len(data['countries'])}/{len(EVROPA)} států",
-          "paleta", data["paleta"], data["color_min"], "->", data["color_max"])
+    print(data["title"], f"({data['unit']})")
+    print(data["popis"], "|", data["zdroj"])
+    print(f"{len(data['countries'])} států s daty, bez dat: {', '.join(data['bez_dat']) or '-'}",
+          "| paleta", data["paleta"])
     for c in sorted(data["countries"], key=lambda c: c["value"]):
-        print(" ", c["code"], c["color"], c["name"], c["value"])
+        print(" ", c["code"], c["color"], c["name"], c["value"], c["obdobi"])

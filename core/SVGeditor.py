@@ -32,6 +32,7 @@ ODSAZENI = 0.03       # okraj kolem mapy (3 %)
 SIRKA_PX = 2160      # vyšší rozlišení -> ostřejší hranice
 BARVA_POZADI = "#0d1b2a"
 TLOUSTKA_HRANIC = "0.6"
+BARVA_BEZ_DAT = "#4A5568"   # státy, pro které Eurostat nemá data
 
 
 def kod_statu(e):
@@ -108,6 +109,9 @@ def obarvi_mapu(data):
 
     # kód státu -> barva z gradientu, kterou spočítal script.py
     selected = {c["code"]: c["color"] for c in data["countries"]}
+    # státy bez dat zůstanou na mapě šedé, aby v ní nebyla díra
+    for kod in data.get("bez_dat", []):
+        selected.setdefault(kod, BARVA_BEZ_DAT)
 
     zobrazene = []
     for e in root.iter():
@@ -142,7 +146,7 @@ def obarvi_mapu(data):
     ET.register_namespace("", "http://www.w3.org/2000/svg")
     tree.write(output_file, encoding="utf-8", xml_declaration=True)
 
-    return set(selected) - {kod_statu(e) for e in zobrazene}
+    return {c["code"] for c in data["countries"]} - {kod_statu(e) for e in zobrazene}
 
 
 if __name__ == "__main__":
