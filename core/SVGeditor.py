@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import xml.etree.ElementTree as ET
 
 # Cesty k souborům
@@ -13,14 +14,24 @@ output_file = os.path.join(root_dir, "assets", "output.svg")
 TRIDA = {
     "France": "FR", "Italy": "IT", "Greece": "GR", "Denmark": "DK",
     "Norway": "NO", "United Kingdom": "GB", "Russian Federation": "RU",
-    "Cyprus": "CY", "Malta": "MT",
+    "Cyprus": "CY", "Malta": "MT", "Turkey": "TR", "Azerbaijan": "AZ",
 }
 
-# Pevný výřez Evropy (x y šířka výška v souřadnicích mapy)
-VYREZ = (920, 95, 300, 185)
+# Rusko sahá až k Tichému oceánu – do výřezu bereme jen evropskou část
+# (body západně od Uralu, souřadnice x v mapě)
+URAL_X = 1235
 
+# Části států mimo Evropu (Francouzská Guyana apod.) se do výřezu nepočítají
+EVROPA_OBLAST = (880, 0, 1300, 300)   # min_x, min_y, max_x, max_y
+
+# Arktické ostrovy (Svalbard, Země Františka Josefa...) leží celé severně
+# od této čáry -> skryjí se. Nová země je jižněji a zůstane.
+SEVER_Y = 31
+
+ODSAZENI = 0.03       # okraj kolem mapy (3 %)
+SIRKA_PX = 2160      # vyšší rozlišení -> ostřejší hranice
 BARVA_POZADI = "#0d1b2a"
-BARVA_OSTATNI = "#3a4654"   # státy mimo data (např. Turecko, Afrika)
+TLOUSTKA_HRANIC = "0.6"
 
 
 def kod_statu(e):
@@ -28,39 +39,110 @@ def kod_statu(e):
     return e.get("id") or TRIDA.get(e.get("class"))
 
 
+def body_cesty(d):
+    """Projde atribut d (příkazy M, m, l, Z) a vrátí body po jednotlivých částech."""
+    casti, body = [], []
+    x = y = 0.0
+    start = (0.0, 0.0)
+    prikaz = "M"
+    cisla = []
+    for tok in re.findall(r"[MmLlZz]|-?\d*\.?\d+", d):
+        if tok in "MmLlZz":
+            prikaz = tok
+            if tok in "Zz":
+                x, y = start
+            continue
+        cisla.append(float(tok))
+        if len(cisla) < 2:
+            continue
+        dx, dy = cisla
+        cisla = []
+        if prikaz in "Mm":
+            if body:
+                casti.append(body)
+            body = []
+            x, y = (dx, dy) if prikaz == "M" else (x + dx, y + dy)
+            start = (x, y)
+            prikaz = "L" if prikaz == "M" else "l"   # další dvojice = čára
+        elif prikaz == "l":
+            x, y = x + dx, y + dy
+        else:   # L nebo čísla navazující po M
+            x, y = dx, dy
+        body.append((x, y))
+    if body:
+        casti.append(body)
+    return casti
+
+
+def je_arkticky_ostrov(e):
+    """True, když celá cesta leží severně od SEVER_Y (Svalbard apod.)."""
+    body = [p for cast in body_cesty(e.get("d", "")) for p in cast]
+    return bool(body) and max(p[1] for p in body) < SEVER_Y
+
+
+def vyrez(paths):
+    """Spočítá výřez, ve kterém jsou celé všechny zobrazené státy."""
+    min_x0, min_y0, max_x0, max_y0 = EVROPA_OBLAST
+    xs, ys = [], []
+    for e in paths:
+        for cast in body_cesty(e.get("d", "")):
+            cx = sum(p[0] for p in cast) / len(cast)
+            cy = sum(p[1] for p in cast) / len(cast)
+            if not (min_x0 <= cx <= max_x0 and min_y0 <= cy <= max_y0):
+                continue   # zámořská část státu
+            for px, py in cast:
+                if kod_statu(e) == "RU" and px > URAL_X:
+                    continue
+                xs.append(px)
+                ys.append(py)
+
+    min_x, max_x, min_y, max_y = min(xs), max(xs), min(ys), max(ys)
+    okraj = max(max_x - min_x, max_y - min_y) * ODSAZENI
+    return (min_x - okraj, min_y - okraj,
+            max_x - min_x + 2 * okraj, max_y - min_y + 2 * okraj)
+
+
 def obarvi_mapu(data):
     tree = ET.parse(input_file)
     root = tree.getroot()
 
-    # kód státu -> barva, kterou vybral Groq ve script.py
+    # kód státu -> barva z gradientu, kterou spočítal script.py
     selected = {c["code"]: c["color"] for c in data["countries"]}
 
+    zobrazene = []
     for e in root.iter():
         if e.tag.endswith("circle"):
             e.set("display", "none")
 
         if e.tag.endswith("path"):
-            e.set("stroke", BARVA_POZADI)
-            e.set("stroke-width", "0.3")
-            e.set("fill", selected.get(kod_statu(e), BARVA_OSTATNI))
+            barva = selected.get(kod_statu(e))
+            if barva and je_arkticky_ostrov(e):
+                barva = None
+            if barva:
+                e.set("fill", barva)
+                e.set("stroke", BARVA_POZADI)
+                e.set("stroke-width", TLOUSTKA_HRANIC)
+                e.set("stroke-linejoin", "round")
+                zobrazene.append(e)
+            else:
+                e.set("display", "none")   # stát není v datech -> schovat
 
-    # Zoom na Evropu (původní atribut "viewbox" malými písmeny odstraníme)
-    x, y, w, h = VYREZ
+    # Výřez podle zobrazených států (celá Skandinávie, Island, Kypr...)
+    x, y, w, h = vyrez(zobrazene)
     root.attrib.pop("viewbox", None)
-    root.set("viewBox", f"{x} {y} {w} {h}")
-    root.set("width", "1080")
-    root.set("height", str(round(1080 * h / w)))
+    root.set("viewBox", f"{x:.1f} {y:.1f} {w:.1f} {h:.1f}")
+    root.set("width", str(SIRKA_PX))
+    root.set("height", str(round(SIRKA_PX * h / w)))
 
     # Tmavé pozadí (moře) jako obdélník pod mapou
-    pozadi = ET.Element("rect", {"x": str(x), "y": str(y), "width": str(w),
-                                 "height": str(h), "fill": BARVA_POZADI})
+    pozadi = ET.Element("rect", {"x": f"{x:.1f}", "y": f"{y:.1f}", "width": f"{w:.1f}",
+                                 "height": f"{h:.1f}", "fill": BARVA_POZADI})
     root.insert(0, pozadi)
 
     ET.register_namespace("", "http://www.w3.org/2000/svg")
     tree.write(output_file, encoding="utf-8", xml_declaration=True)
 
-    nenalezeno = set(selected) - {kod_statu(e) for e in root.iter() if e.tag.endswith("path")}
-    return nenalezeno
+    return set(selected) - {kod_statu(e) for e in zobrazene}
 
 
 if __name__ == "__main__":
