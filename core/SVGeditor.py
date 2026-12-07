@@ -1,6 +1,5 @@
 import json
 import os
-import re
 import xml.etree.ElementTree as ET
 
 # Cesty k souborům
@@ -12,168 +11,23 @@ output_file = os.path.join(root_dir, "assets", "output.svg")
 
 # ISO 3166-1 alpha-3 kódy použité v class atributu dodané mapy -> alpha-2
 KODY_MAPY = {
-    "ALB": "AL", "AND": "AD", "ARM": "AM", "AUT": "AT", "AZE": "AZ",
+    "ALB": "AL", "AND": "AD", "ARM": "AM", "AUT": "AT",
     "BEL": "BE", "BGR": "BG", "BIH": "BA", "BLR": "BY", "CHE": "CH",
     "CZE": "CZ", "DEU": "DE", "DNK": "DK", "ESP": "ES", "EST": "EE",
     "FIN": "FI", "FRA": "FR", "GBR": "GB", "GEO": "GE", "GRC": "GR",
     "HRV": "HR", "HUN": "HU", "IRL": "IE", "ISL": "IS", "ITA": "IT",
-    "KOS": "XK", "LIE": "LI", "LTU": "LT", "LUX": "LU", "LVA": "LV",
+    "LIE": "LI", "LTU": "LT", "LUX": "LU", "LVA": "LV",
     "MDA": "MD", "MKD": "MK", "MLT": "MT", "MNE": "ME", "NLD": "NL",
     "NOR": "NO", "POL": "PL", "PRT": "PT", "ROU": "RO", "RUS": "RU",
     "SMR": "SM", "SVK": "SK", "SVN": "SI", "SWE": "SE", "TUR": "TR",
     "UKR": "UA", "VAT": "VA",
 }
 ZVLASTNI_TRIDY = {"SPM": "FR", "BLM": "FR", "MAF": "FR", "ALD": "FI"}
+VYLOUCENE_ZEME = {"XK", "AZ"}  # Kosovo and Azerbaijan are intentionally not coloured
 SIRKA_PX = 2160      # vyšší rozlišení -> ostřejší hranice
 BARVA_POZADI = "#0d1b2a"
-TLOUSTKA_HRANIC = "0.6"
+TLOUSTKA_HRANIC = "1.45"
 BARVA_BEZ_DAT = "#4A5568"   # státy, pro které Eurostat nemá data
-
-# Popisky s hodnotou uvnitř států (velikost písma v jednotkách mapy)
-# Nové SVG používá regionální cesty a transformace, pro které starý výpočet
-# středů států neplatí.
-POPISKY = False
-PISMO_MIN = 3.2       # menší státy (Lucembursko, Malta...) popisek nedostanou
-PISMO_MAX = 9.0
-FONT = "DejaVu Sans, Arial, Helvetica, sans-serif"
-
-
-def kod_statu(e):
-    """Vrátí alpha-2 kód státu z regionální třídy dodané mapy."""
-    tridy = e.get("class", "").split()
-    if "region" not in tridy or not tridy:
-        return None
-    kod = tridy[-1]
-    return ZVLASTNI_TRIDY.get(kod, KODY_MAPY.get(kod))
-
-
-def body_cesty(d):
-    """Projde atribut d (příkazy M, m, l, Z) a vrátí body po jednotlivých částech."""
-    casti, body = [], []
-    x = y = 0.0
-    start = (0.0, 0.0)
-    prikaz = "M"
-    cisla = []
-    for tok in re.findall(r"[MmLlZz]|-?\d*\.?\d+", d):
-        if tok in "MmLlZz":
-            prikaz = tok
-            if tok in "Zz":
-                x, y = start
-            continue
-        cisla.append(float(tok))
-        if len(cisla) < 2:
-            continue
-        dx, dy = cisla
-        cisla = []
-        if prikaz in "Mm":
-            if body:
-                casti.append(body)
-            body = []
-            x, y = (dx, dy) if prikaz == "M" else (x + dx, y + dy)
-            start = (x, y)
-            prikaz = "L" if prikaz == "M" else "l"   # další dvojice = čára
-        elif prikaz == "l":
-            x, y = x + dx, y + dy
-        else:   # L nebo čísla navazující po M
-            x, y = dx, dy
-        body.append((x, y))
-    if body:
-        casti.append(body)
-    return casti
-
-
-def je_arkticky_ostrov(e):
-    """True, když celá cesta leží severně od SEVER_Y (Svalbard apod.)."""
-    body = [p for cast in body_cesty(e.get("d", "")) for p in cast]
-    return bool(body) and max(p[1] for p in body) < SEVER_Y
-
-
-def vyrez(paths):
-    """Spočítá výřez, ve kterém jsou celé všechny zobrazené státy."""
-    min_x0, min_y0, max_x0, max_y0 = EVROPA_OBLAST
-    xs, ys = [], []
-    for e in paths:
-        for cast in body_cesty(e.get("d", "")):
-            cx = sum(p[0] for p in cast) / len(cast)
-            cy = sum(p[1] for p in cast) / len(cast)
-            if not (min_x0 <= cx <= max_x0 and min_y0 <= cy <= max_y0):
-                continue   # zámořská část státu
-            for px, py in cast:
-                if kod_statu(e) == "RU" and px > URAL_X:
-                    continue
-                xs.append(px)
-                ys.append(py)
-
-    min_x, max_x, min_y, max_y = min(xs), max(xs), min(ys), max(ys)
-    okraj = max(max_x - min_x, max_y - min_y) * ODSAZENI
-    return (min_x - okraj, min_y - okraj,
-            max_x - min_x + 2 * okraj, max_y - min_y + 2 * okraj)
-
-
-def plocha(poly):
-    """Plocha mnohoúhelníku (shoelace)."""
-    return abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1]))) / 2
-
-
-def je_uvnitr(px, py, poly):
-    """Paprskový test: leží bod uvnitř mnohoúhelníku?"""
-    uvnitr = False
-    for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1]):
-        if (y1 > py) != (y2 > py) and px < x1 + (py - y1) * (x2 - x1) / (y2 - y1):
-            uvnitr = not uvnitr
-    return uvnitr
-
-
-def vzdalenost_k_okraji(px, py, poly):
-    """Nejmenší vzdálenost bodu od hranice mnohoúhelníku."""
-    nejmensi = float("inf")
-    for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1]):
-        dx, dy = x2 - x1, y2 - y1
-        d2 = dx * dx + dy * dy
-        t = 0 if d2 == 0 else max(0, min(1, ((px - x1) * dx + (py - y1) * dy) / d2))
-        vx, vy = x1 + t * dx - px, y1 + t * dy - py
-        nejmensi = min(nejmensi, vx * vx + vy * vy)
-    return nejmensi ** 0.5
-
-
-def misto_pro_popisek(casti, okno):
-    """Najde v největší části státu bod, který je nejdál od hranic
-    (střed největšího kruhu, který se do státu vejde). Vrací (x, y, poloměr)."""
-    ox, oy, ow, oh = okno
-    casti = [c for c in casti if len(c) >= 3]
-    if not casti:
-        return None
-    poly = max(casti, key=plocha)
-    xs, ys = [p[0] for p in poly], [p[1] for p in poly]
-    x0, x1 = max(min(xs), ox), min(max(xs), ox + ow)
-    y0, y1 = max(min(ys), oy), min(max(ys), oy + oh)
-    if x0 >= x1 or y0 >= y1:
-        return None
-
-    nejlepsi = None
-    for krok in range(2):                      # hrubé hledání, pak zpřesnění
-        n = 24 if krok == 0 else 10
-        if krok == 1:
-            bx, by, br = nejlepsi
-            sx, sy = (x1 - x0) / 24, (y1 - y0) / 24
-            x0, x1, y0, y1 = bx - sx, bx + sx, by - sy, by + sy
-        for i in range(n + 1):
-            for j in range(n + 1):
-                px = x0 + (x1 - x0) * i / n
-                py = y0 + (y1 - y0) * j / n
-                if not (ox <= px <= ox + ow and oy <= py <= oy + oh):
-                    continue
-                if not je_uvnitr(px, py, poly):
-                    continue
-                r = vzdalenost_k_okraji(px, py, poly)
-                # popisek nesmí přečnívat přes okraj výřezu (Rusko u Uralu)
-                r = min(r, px - ox, ox + ow - px, py - oy, oy + oh - py)
-                if nejlepsi is None or r > nejlepsi[2]:
-                    nejlepsi = (px, py, r)
-        if nejlepsi is None:
-            return None
-    return nejlepsi
-
 
 def text_hodnoty(v):
     """Krátký zápis čísla anglicky: 1,234 / 45.3 / 7."""
@@ -184,48 +38,182 @@ def text_hodnoty(v):
     return f"{v:.1f}"
 
 
-def je_svetla(barva):
-    r, g, b = (int(barva[i:i + 2], 16) for i in (1, 3, 5))
-    return 0.299 * r + 0.587 * g + 0.114 * b > 150
+def nastav_vlastnosti(style, zmeny):
+    vlastnosti = dict(
+        (cast.split(":", 1)[0].strip(), cast.split(":", 1)[1].strip())
+        for cast in style.split(";") if ":" in cast
+    )
+    vlastnosti.update(zmeny)
+    return ";".join(f"{k}:{v}" for k, v in vlastnosti.items())
 
 
-def pridej_popisky(root, zobrazene, data, okno):
-    hodnoty = {c["code"]: (c["value"], c["color"], c.get("odhad", False)) for c in data["countries"]}
-    casti_statu = {}
-    for e in zobrazene:
-        kod = kod_statu(e)
-        if kod in hodnoty:
-            casti_statu.setdefault(kod, []).extend(body_cesty(e.get("d", "")))
+def transformace(text):
+    """Čte matrix() a translate(), které používají skupiny dodané mapy."""
+    import re
+    matice = []
+    for nazev, obsah in re.findall(r"(matrix|translate)\(([^)]*)\)", text or ""):
+        hodnoty = [float(v) for v in re.findall(r"[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?", obsah)]
+        if nazev == "matrix" and len(hodnoty) == 6:
+            matice.append(tuple(hodnoty))
+        elif nazev == "translate" and hodnoty:
+            matice.append((1, 0, 0, 1, hodnoty[0], hodnoty[1] if len(hodnoty) > 1 else 0))
+    return matice
 
+
+def transformuj_bod(bod, matice):
+    x, y = bod
+    for a, b, c, d, e, f in matice:
+        x, y = a * x + c * y + e, b * x + d * y + f
+    return x, y
+
+
+def body_svg(d):
+    """Vzorkuje M/L/H/V/C cest, které tvoří obrysy států v mapě."""
+    import re
+    tokeny = re.findall(r"[MmLlHhVvCcZz]|[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?", d or "")
+    krouzky, krouzek = [], []
+    x = y = sx = sy = 0.0
+    prikaz = None
+    i = 0
+    while i < len(tokeny):
+        if tokeny[i].isalpha():
+            prikaz = tokeny[i]
+            i += 1
+            if prikaz in "Zz":
+                if len(krouzek) >= 3:
+                    krouzky.append(krouzek)
+                krouzek = []
+                x, y = sx, sy
+                prikaz = None
+            continue
+        if prikaz is None:
+            i += 1
+            continue
+        relative = prikaz.islower()
+        cmd = prikaz.upper()
+        if cmd in "ML":
+            if i + 1 >= len(tokeny) or tokeny[i].isalpha():
+                prikaz = None
+                continue
+            nx, ny = float(tokeny[i]), float(tokeny[i + 1]); i += 2
+            if relative:
+                nx, ny = x + nx, y + ny
+            if cmd == "M":
+                if len(krouzek) >= 3:
+                    krouzky.append(krouzek)
+                x, y = nx, ny
+                sx, sy = x, y
+                krouzek = [(x, y)]
+                prikaz = "l" if relative else "L"
+            else:
+                x, y = nx, ny
+                krouzek.append((x, y))
+        elif cmd == "H":
+            nx = float(tokeny[i]); i += 1
+            x = x + nx if relative else nx
+            krouzek.append((x, y))
+        elif cmd == "V":
+            ny = float(tokeny[i]); i += 1
+            y = y + ny if relative else ny
+            krouzek.append((x, y))
+        elif cmd == "C":
+            if i + 5 >= len(tokeny):
+                break
+            vals = [float(v) for v in tokeny[i:i + 6]]; i += 6
+            if relative:
+                c1 = (x + vals[0], y + vals[1]); c2 = (x + vals[2], y + vals[3]); end = (x + vals[4], y + vals[5])
+            else:
+                c1, c2, end = (vals[0], vals[1]), (vals[2], vals[3]), (vals[4], vals[5])
+            ox, oy = x, y
+            for step in range(1, 5):
+                t = step / 4; u = 1 - t
+                krouzek.append((u**3*ox + 3*u*u*t*c1[0] + 3*u*t*t*c2[0] + t**3*end[0],
+                                u**3*oy + 3*u*u*t*c1[1] + 3*u*t*t*c2[1] + t**3*end[1]))
+            x, y = end
+    if len(krouzek) >= 3:
+        krouzky.append(krouzek)
+    return krouzky
+
+
+def centroid(poly):
+    area2 = sum(x1*y2 - x2*y1 for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1]))
+    if abs(area2) < 1e-8:
+        return (sum(x for x, _ in poly) / len(poly), sum(y for _, y in poly) / len(poly))
+    cx = sum((x1+x2)*(x1*y2-x2*y1) for (x1,y1),(x2,y2) in zip(poly,poly[1:]+poly[:1])) / (3*area2)
+    cy = sum((y1+y2)*(x1*y2-x2*y1) for (x1,y1),(x2,y2) in zip(poly,poly[1:]+poly[:1])) / (3*area2)
+    return cx, cy
+
+
+def uvnitr(px, py, poly):
+    inside = False
+    for (x1,y1),(x2,y2) in zip(poly,poly[1:]+poly[:1]):
+        if (y1 > py) != (y2 > py) and px < x1 + (py-y1)*(x2-x1)/(y2-y1):
+            inside = not inside
+    return inside
+
+
+def misto_popisku(rings):
+    """Vybere v největší souvislé části státu bod uvnitř hranice."""
+    if not rings:
+        return None
+    poly = max(rings, key=lambda p: abs(sum(x1*y2-x2*y1 for (x1,y1),(x2,y2) in zip(p,p[1:]+p[:1]))))
+    point = centroid(poly)
+    if uvnitr(*point, poly):
+        return point, poly
+    ys = [sum(y for _, y in poly)/len(poly)]
+    ymin, ymax = min(y for _, y in poly), max(y for _, y in poly)
+    ys.extend(ymin + (ymax-ymin)*i/40 for i in range(1, 40))
+    candidates = []
+    for py in ys:
+        xs = []
+        for (x1,y1),(x2,y2) in zip(poly,poly[1:]+poly[:1]):
+            if (y1 > py) != (y2 > py):
+                xs.append(x1 + (py-y1)*(x2-x1)/(y2-y1))
+        xs.sort()
+        for left, right in zip(xs[::2], xs[1::2]):
+            candidates.append((right-left, ((left+right)/2, py)))
+    if not candidates:
+        return None
+    return max(candidates, key=lambda item:item[0])[1], poly
+
+
+def pridej_popisky(root, country_groups, data, rodi):
+    hodnoty = {c["code"]: c for c in data["countries"] if c["code"] not in VYLOUCENE_ZEME}
     pocet = 0
-    for kod, casti in casti_statu.items():
-        misto = misto_pro_popisek(casti, okno)
-        if not misto:
+    for kod, skupina in country_groups.items():
+        if kod not in hodnoty:
             continue
-        x, y, r = misto
-        hodnota, barva, odhad = hodnoty[kod]
-        text = ("~" if odhad else "") + text_hodnoty(hodnota)   # ~ = odhad, ne data Eurostatu
-        # písmo tak velké, aby se text vešel do kruhu o poloměru r
-        velikost = min(PISMO_MAX, r * 1.1, 1.8 * r / (0.62 * max(len(text), 2)))
-        if velikost < PISMO_MIN:
+        rings = []
+        for path in skupina.iter():
+            if not path.tag.endswith("path") or "KOS" in path.get("class", "").split():
+                continue
+            chain, node = [], path
+            while node is not None:
+                chain.extend(transformace(node.get("transform", "")))
+                node = rodi.get(node)
+            for ring in body_svg(path.get("d", "")):
+                rings.append([transformuj_bod(point, chain) for point in ring])
+        found = misto_popisku(rings)
+        if not found:
             continue
-
-        svetla = je_svetla(barva)
-        spolecne = {
-            "data-kod": kod,
-            "x": f"{x:.2f}", "y": f"{y:.2f}", "dy": "0.35em",
-            "font-family": FONT, "font-weight": "bold", "font-size": f"{velikost:.2f}",
-            "text-anchor": "middle",
-        }
-        if not svetla:
-            # tmavý obrys pod bílým textem, aby byl čitelný
-            obrys = ET.SubElement(root, "text", dict(
-                spolecne, fill="none", stroke=BARVA_POZADI,
-                **{"stroke-width": f"{velikost * 0.18:.2f}", "stroke-linejoin": "round"}))
-            obrys.text = text
-        popisek = ET.SubElement(root, "text", dict(
-            spolecne, fill="#1A1A1A" if svetla else "#FFFFFF", stroke="none"))
-        popisek.text = text
+        (x, y), poly = found
+        country = hodnoty[kod]
+        text = ("~" if country.get("odhad") else "") + text_hodnoty(country["value"])
+        xs, ys = [p[0] for p in poly], [p[1] for p in poly]
+        width, height = max(xs)-min(xs), max(ys)-min(ys)
+        size = min(34, width * 0.72 / max(len(text), 2), height * 0.52)
+        if size < 5:
+            continue
+        common = {"data-kod": kod, "x": f"{x:.2f}", "y": f"{y:.2f}",
+                  "font-family": "DejaVu Sans, Arial, sans-serif", "font-weight": "bold",
+                  "font-size": f"{size:.2f}", "text-anchor": "middle",
+                  "stroke-linejoin": "round", "paint-order": "stroke fill"}
+        shadow = ET.SubElement(root, "text", dict(common, x=f"{x+1.7:.2f}", y=f"{y+2.2:.2f}",
+                                                   fill="#000000", stroke="#000000", **{"stroke-width": "2.5"}))
+        shadow.text = text
+        label = ET.SubElement(root, "text", dict(common, fill="#FFFFFF", stroke="#111111",
+                                                  **{"stroke-width": "1.6"}))
+        label.text = text
         pocet += 1
     return pocet
 
@@ -235,36 +223,43 @@ def obarvi_mapu(data):
     root = tree.getroot()
 
     # kód státu -> barva z gradientu, kterou spočítal script.py
-    selected = {c["code"]: c["color"] for c in data["countries"]}
+    selected = {c["code"]: c["color"] for c in data["countries"] if c["code"] not in VYLOUCENE_ZEME}
     # Každý stát z mapy zůstane viditelný; chybějící data dostanou neutrální barvu.
     for kod in KODY_MAPY.values():
+        if kod in VYLOUCENE_ZEME:
+            continue
         selected.setdefault(kod, BARVA_BEZ_DAT)
     for kod in ZVLASTNI_TRIDY.values():
         selected.setdefault(kod, BARVA_BEZ_DAT)
     for kod in data.get("bez_dat", []):
         selected.setdefault(kod, BARVA_BEZ_DAT)
 
-    zobrazene = []
-    for e in root.iter():
-        if e.tag.endswith("circle"):
+    svg = "{http://www.w3.org/2000/svg}"
+    countries = next(e for e in root.iter(svg + "g") if e.get("id") == "countries")
+    country_groups = {}
+    for e in countries:
+        kod = e.get("id", "").upper()
+        if kod.startswith("MERGED-COVER-"):
+            kod = kod.rsplit("-", 1)[-1]
+        elif len(kod) == 2 and kod not in VYLOUCENE_ZEME:
+            selected.setdefault(kod, BARVA_BEZ_DAT)
+        if len(kod) == 2 and kod in selected:
+            colour = selected[kod]
+            e.set("style", nastav_vlastnosti(e.get("style", ""), {"fill": colour}))
+            if e.get("id", "").lower() == kod.lower():
+                country_groups[kod] = e
+
+    # Kosovo is a separate shape inside the Serbian group; keep Serbia and hide Kosovo.
+    for e in root.iter(svg + "path"):
+        if "KOS" in e.get("class", "").split():
             e.set("display", "none")
 
-        if e.tag.endswith("path"):
-            barva = selected.get(kod_statu(e))
-            if barva:
-                # Mapa obsahuje více regionálních cest pro jeden stát. Barva je
-                # nastavena přímo do style, protože source SVG používá fill:inherit.
-                style = [p for p in e.get("style", "").split(";") if p and not p.strip().startswith("fill:")]
-                style.append(f"fill:{barva}")
-                e.set("style", ";".join(style))
-                e.set("fill", barva)
-                e.set("data-kod", kod_statu(e))   # pro postupné odhalování ve videu
-                e.set("stroke", BARVA_POZADI)
-                e.set("stroke-width", TLOUSTKA_HRANIC)
-                e.set("stroke-linejoin", "round")
-                zobrazene.append(e)
-            elif kod_statu(e):
-                e.set("display", "none")   # stát není v datech -> schovat
+    borders = next((e for e in root.iter(svg + "g") if e.get("id") == "borders"), None)
+    if borders is not None:
+        borders.set("style", nastav_vlastnosti(borders.get("style", ""),
+                                                {"stroke-width": TLOUSTKA_HRANIC}))
+
+    rodi = {child: parent for parent in root.iter() for child in parent}
 
     # Dodaná mapa už má správný evropský výřez; ponecháme její původní viewBox.
     x, y, w, h = map(float, root.get("viewBox").split())
@@ -276,14 +271,13 @@ def obarvi_mapu(data):
                                  "height": f"{h:.1f}", "fill": BARVA_POZADI})
     root.insert(0, pozadi)
 
-    if POPISKY:
-        pocet = pridej_popisky(root, zobrazene, data, (x, y, w, h))
-        print(f"Value labels: {pocet} countries")
+    pocet = pridej_popisky(root, country_groups, data, rodi)
+    print(f"Value labels: {pocet} countries")
 
     ET.register_namespace("", "http://www.w3.org/2000/svg")
     tree.write(output_file, encoding="utf-8", xml_declaration=True)
 
-    return {c["code"] for c in data["countries"]} - {kod_statu(e) for e in zobrazene}
+    return {c["code"] for c in data["countries"] if c["code"] not in VYLOUCENE_ZEME} - set(country_groups)
 
 
 if __name__ == "__main__":

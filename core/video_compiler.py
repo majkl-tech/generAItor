@@ -30,7 +30,8 @@ vystup = os.path.join(root_dir, "video.mp4")
 SIRKA, VYSKA = 1080, 1920
 FPS = 30
 DELKA = 15              # délka videa v sekundách
-SIRKA_MAPY = 1080       # mapa přes celou šířku videa
+SIRKA_MAPY = 1300       # přiblížení mapy; okraje východu se záměrně oříznou
+POSUN_MAPY_X = 40       # mírně doprava; západní okraj přitom zůstane u kraje obrazu
 ZTMAVENI = 0.45         # 0 = pozadí beze změny, 1 = úplně černé
 ROZOSTRENI = 20         # síla rozostření pozadí (0 = ostré)
 
@@ -164,7 +165,7 @@ def vytvor_video(data):
             f"drawbox=x=0:y={y_pruh}:w=iw:h={vyska_pruhu}:color=black@0.45:t=fill[bg]",
             # mapa: plynulé objevení
             f"[1:v]fps={FPS},format=rgba,fade=t=in:st=0.1:d=0.5:alpha=1[mapa]",
-            f"[bg][mapa]overlay=(W-w)/2:{y_mapa}[v0]",
+            f"[bg][mapa]overlay=(W-w)/2+{POSUN_MAPY_X}:{y_mapa}[v0]",
         ]
         posledni = "v0"
         for i in range(len(radky)):
