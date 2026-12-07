@@ -6,44 +6,45 @@ import xml.etree.ElementTree as ET
 # Cesty k souborům
 current_dir = os.path.dirname(os.path.abspath(__file__))
 root_dir = os.path.join(current_dir, "..")
-input_file = os.path.join(root_dir, "assets", "world (1).svg")
+input_file = os.path.join(root_dir, "assets", "Europe_countries.svg")
 data_file = os.path.join(root_dir, "data.json")          # výstup z script.py (Groq)
 output_file = os.path.join(root_dir, "assets", "output.svg")
 
-# Státy z více částí (ostrovy) nemají v SVG id, jen class s anglickým názvem
-TRIDA = {
-    "France": "FR", "Italy": "IT", "Greece": "GR", "Denmark": "DK",
-    "Norway": "NO", "United Kingdom": "GB", "Russian Federation": "RU",
-    "Cyprus": "CY", "Malta": "MT", "Turkey": "TR", "Azerbaijan": "AZ",
+# ISO 3166-1 alpha-3 kódy použité v class atributu dodané mapy -> alpha-2
+KODY_MAPY = {
+    "ALB": "AL", "AND": "AD", "ARM": "AM", "AUT": "AT", "AZE": "AZ",
+    "BEL": "BE", "BGR": "BG", "BIH": "BA", "BLR": "BY", "CHE": "CH",
+    "CZE": "CZ", "DEU": "DE", "DNK": "DK", "ESP": "ES", "EST": "EE",
+    "FIN": "FI", "FRA": "FR", "GBR": "GB", "GEO": "GE", "GRC": "GR",
+    "HRV": "HR", "HUN": "HU", "IRL": "IE", "ISL": "IS", "ITA": "IT",
+    "KOS": "XK", "LIE": "LI", "LTU": "LT", "LUX": "LU", "LVA": "LV",
+    "MDA": "MD", "MKD": "MK", "MLT": "MT", "MNE": "ME", "NLD": "NL",
+    "NOR": "NO", "POL": "PL", "PRT": "PT", "ROU": "RO", "RUS": "RU",
+    "SMR": "SM", "SVK": "SK", "SVN": "SI", "SWE": "SE", "TUR": "TR",
+    "UKR": "UA", "VAT": "VA",
 }
-
-# Rusko sahá až k Tichému oceánu – do výřezu bereme jen evropskou část
-# (body západně od Uralu, souřadnice x v mapě)
-URAL_X = 1235
-
-# Části států mimo Evropu (Francouzská Guyana apod.) se do výřezu nepočítají
-EVROPA_OBLAST = (880, 0, 1300, 300)   # min_x, min_y, max_x, max_y
-
-# Arktické ostrovy (Svalbard, Země Františka Josefa...) leží celé severně
-# od této čáry -> skryjí se. Nová země je jižněji a zůstane.
-SEVER_Y = 31
-
-ODSAZENI = 0.01       # okraj kolem mapy (1 %)
+ZVLASTNI_TRIDY = {"SPM": "FR", "BLM": "FR", "MAF": "FR", "ALD": "FI"}
 SIRKA_PX = 2160      # vyšší rozlišení -> ostřejší hranice
 BARVA_POZADI = "#0d1b2a"
 TLOUSTKA_HRANIC = "0.6"
 BARVA_BEZ_DAT = "#4A5568"   # státy, pro které Eurostat nemá data
 
 # Popisky s hodnotou uvnitř států (velikost písma v jednotkách mapy)
-POPISKY = True
+# Nové SVG používá regionální cesty a transformace, pro které starý výpočet
+# středů států neplatí.
+POPISKY = False
 PISMO_MIN = 3.2       # menší státy (Lucembursko, Malta...) popisek nedostanou
 PISMO_MAX = 9.0
 FONT = "DejaVu Sans, Arial, Helvetica, sans-serif"
 
 
 def kod_statu(e):
-    """Vrátí kód státu (CZ, FR...) pro <path> v SVG."""
-    return e.get("id") or TRIDA.get(e.get("class"))
+    """Vrátí alpha-2 kód státu z regionální třídy dodané mapy."""
+    tridy = e.get("class", "").split()
+    if "region" not in tridy or not tridy:
+        return None
+    kod = tridy[-1]
+    return ZVLASTNI_TRIDY.get(kod, KODY_MAPY.get(kod))
 
 
 def body_cesty(d):
@@ -198,8 +199,6 @@ def pridej_popisky(root, zobrazene, data, okno):
 
     pocet = 0
     for kod, casti in casti_statu.items():
-        if kod == "RU":   # u Ruska jen evropská část
-            casti = [[p for p in c if p[0] <= URAL_X] for c in casti]
         misto = misto_pro_popisek(casti, okno)
         if not misto:
             continue
@@ -237,7 +236,11 @@ def obarvi_mapu(data):
 
     # kód státu -> barva z gradientu, kterou spočítal script.py
     selected = {c["code"]: c["color"] for c in data["countries"]}
-    # státy bez dat zůstanou na mapě šedé, aby v ní nebyla díra
+    # Každý stát z mapy zůstane viditelný; chybějící data dostanou neutrální barvu.
+    for kod in KODY_MAPY.values():
+        selected.setdefault(kod, BARVA_BEZ_DAT)
+    for kod in ZVLASTNI_TRIDY.values():
+        selected.setdefault(kod, BARVA_BEZ_DAT)
     for kod in data.get("bez_dat", []):
         selected.setdefault(kod, BARVA_BEZ_DAT)
 
@@ -248,22 +251,23 @@ def obarvi_mapu(data):
 
         if e.tag.endswith("path"):
             barva = selected.get(kod_statu(e))
-            if barva and je_arkticky_ostrov(e):
-                barva = None
             if barva:
+                # Mapa obsahuje více regionálních cest pro jeden stát. Barva je
+                # nastavena přímo do style, protože source SVG používá fill:inherit.
+                style = [p for p in e.get("style", "").split(";") if p and not p.strip().startswith("fill:")]
+                style.append(f"fill:{barva}")
+                e.set("style", ";".join(style))
                 e.set("fill", barva)
                 e.set("data-kod", kod_statu(e))   # pro postupné odhalování ve videu
                 e.set("stroke", BARVA_POZADI)
                 e.set("stroke-width", TLOUSTKA_HRANIC)
                 e.set("stroke-linejoin", "round")
                 zobrazene.append(e)
-            else:
+            elif kod_statu(e):
                 e.set("display", "none")   # stát není v datech -> schovat
 
-    # Výřez podle zobrazených států (celá Skandinávie, Island, Kypr...)
-    x, y, w, h = vyrez(zobrazene)
-    root.attrib.pop("viewbox", None)
-    root.set("viewBox", f"{x:.1f} {y:.1f} {w:.1f} {h:.1f}")
+    # Dodaná mapa už má správný evropský výřez; ponecháme její původní viewBox.
+    x, y, w, h = map(float, root.get("viewBox").split())
     root.set("width", str(SIRKA_PX))
     root.set("height", str(round(SIRKA_PX * h / w)))
 
