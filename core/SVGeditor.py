@@ -1,5 +1,4 @@
 import json
-import math
 import os
 import xml.etree.ElementTree as ET
 
@@ -21,22 +20,7 @@ TRIDA = {
 VYREZ = (920, 95, 300, 185)
 
 BARVA_POZADI = "#0d1b2a"
-BARVA_OSTATNI = "#3a4654"
-BARVA_MIN = (255, 237, 160)   # nejmenší hodnota – světle žlutá
-BARVA_MAX = (189, 0, 38)      # největší hodnota – tmavě červená
-
-
-def barva(value, lo, hi):
-    """Spočítá barvu na škále od BARVA_MIN po BARVA_MAX.
-
-    Když jsou všechny hodnoty kladné, použije logaritmickou škálu,
-    aby jeden velký stát (např. Rusko) nepřebil barvy všech ostatních.
-    """
-    if lo > 0:
-        value, lo, hi = math.log(value), math.log(lo), math.log(hi)
-    t = (value - lo) / (hi - lo) if hi > lo else 0.5
-    rgb = [int(a + (b - a) * t) for a, b in zip(BARVA_MIN, BARVA_MAX)]
-    return "#%02x%02x%02x" % tuple(rgb)
+BARVA_OSTATNI = "#3a4654"   # státy mimo data (např. Turecko, Afrika)
 
 
 def kod_statu(e):
@@ -48,10 +32,8 @@ def obarvi_mapu(data):
     tree = ET.parse(input_file)
     root = tree.getroot()
 
-    # kód státu -> barva podle hodnoty z Groqu
-    hodnoty = [c["value"] for c in data["countries"]]
-    lo, hi = min(hodnoty), max(hodnoty)
-    selected = {c["code"]: barva(c["value"], lo, hi) for c in data["countries"]}
+    # kód státu -> barva, kterou vybral Groq ve script.py
+    selected = {c["code"]: c["color"] for c in data["countries"]}
 
     for e in root.iter():
         if e.tag.endswith("circle"):
