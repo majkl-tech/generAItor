@@ -213,6 +213,7 @@ def pridej_popisky(root, zobrazene, data, okno):
 
         svetla = je_svetla(barva)
         spolecne = {
+            "data-kod": kod,
             "x": f"{x:.2f}", "y": f"{y:.2f}", "dy": "0.35em",
             "font-family": FONT, "font-weight": "bold", "font-size": f"{velikost:.2f}",
             "text-anchor": "middle",
@@ -251,6 +252,7 @@ def obarvi_mapu(data):
                 barva = None
             if barva:
                 e.set("fill", barva)
+                e.set("data-kod", kod_statu(e))   # pro postupné odhalování ve videu
                 e.set("stroke", BARVA_POZADI)
                 e.set("stroke-width", TLOUSTKA_HRANIC)
                 e.set("stroke-linejoin", "round")
