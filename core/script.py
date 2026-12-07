@@ -49,13 +49,16 @@ PALETY = {
 SYSTEM_PROMPT = (
     "Jsi scenárista krátkých videí o statistikách v Evropě. Dostaneš skutečná "
     "data z Eurostatu. Odpovídej POUZE validním JSON v tomto tvaru:\n"
-    '{"title": str, "paleta": str}\n'
+    '{"title": str, "paleta": str, "odhady": {"KÓD": number}}\n'
     "Pravidla:\n"
     "- title je krátký, poutavý název videa v češtině (nejvýš 45 znaků), "
     "který diváka zaujme, např. otázkou. NEPIŠ do něj jednotku ani čísla v závorce.\n"
     "- paleta je název barevné palety, která se nejlépe hodí k tématu "
     "(např. voda -> Moře, peníze nebo teplo -> Plamen, příroda -> Tropy). "
     "Vyber přesně jeden z: " + ", ".join(PALETY) + ".\n"
+    "- odhady: pro KAŽDÝ stát ze seznamu 'Chybí data' odhadni co nejrealističtější "
+    "hodnotu ve stejné jednotce. Vycházej ze svých znalostí o daném státu a z hodnot "
+    "podobných sousedních států. Klíč je kód státu, hodnota je číslo.\n"
     "- Nic dalšího kromě JSON nepiš."
 )
 
@@ -107,17 +110,27 @@ def nacti_data():
     raise RuntimeError("Z Eurostatu se nepodařilo načíst žádnou datovou sadu")
 
 
-def vytvor_nazev(dataset, hodnoty):
-    """Groq napíše poutavý název a vybere paletu. Když selže, použije se popis."""
-    serazene = sorted(hodnoty.items(), key=lambda kv: kv[1][0])
-    ukazka = lambda polozky: ", ".join(f"{EVROPA[k]} {v:g}" for k, (v, _) in polozky)
+def _rozumny_odhad(v, znama):
+    """Odhad od Groqu oříznutý do rozumného rozsahu kolem skutečných hodnot."""
+    lo, hi = min(znama), max(znama)
+    rozpeti = (hi - lo) or abs(hi) or 1
+    v = max(lo - rozpeti * 0.5, min(hi + rozpeti * 0.5, v))
+    if lo >= 0:
+        v = max(v, 0)
+    return round(v, 1) if abs(v) < 100 else round(v)
+
+
+def zeptej_se_groqu(dataset, hodnoty, chybi):
+    """Groq napíše poutavý název, vybere paletu a odhadne hodnoty pro státy,
+    které v Eurostatu chybí. Když selže, použije se popis a medián."""
+    znama = {k: v for k, (v, _) in hodnoty.items()}
+    seznam = ", ".join(f"{k} ({EVROPA[k]}) {v:g}" for k, v in sorted(znama.items(), key=lambda kv: kv[1]))
     zadani = (
         f"Téma: {dataset['popis']} (jednotka: {dataset['jednotka']}).\n"
-        f"Nejvyšší hodnoty: {ukazka(serazene[::-1][:3])}.\n"
-        f"Nejnižší hodnoty: {ukazka(serazene[:3])}.\n"
+        f"Skutečná data Eurostatu (od nejmenší hodnoty): {seznam}.\n"
+        f"Chybí data: {', '.join(f'{k} ({EVROPA[k]})' for k in chybi) or 'žádné'}.\n"
     )
-    if "CZ" in hodnoty:
-        zadani += f"Česko: {hodnoty['CZ'][0]:g}.\n"
+    title, paleta, odhady = dataset["popis"], "", {}
     try:
         client = Groq(api_key=os.environ["GROQ_API_KEY"])
         odpoved = client.chat.completions.create(
@@ -127,42 +140,63 @@ def vytvor_nazev(dataset, hodnoty):
                 {"role": "user", "content": zadani},
             ],
             response_format={"type": "json_object"},
-            temperature=1.0,
+            temperature=0.8,
         )
         vysledek = json.loads(odpoved.choices[0].message.content)
         title = str(vysledek.get("title", "")).strip() or dataset["popis"]
         paleta = str(vysledek.get("paleta", "")).strip()
+        for kod, v in (vysledek.get("odhady") or {}).items():
+            kod = str(kod).strip().upper()
+            try:
+                if kod in chybi:
+                    odhady[kod] = _rozumny_odhad(float(v), list(znama.values()))
+            except (TypeError, ValueError):
+                pass
     except Exception as chyba:
         print("Groq selhal, použije se popis datové sady:", chyba)
-        title, paleta = dataset["popis"], ""
     if paleta not in PALETY:
         paleta = random.choice(list(PALETY))
-    return title, paleta
+
+    # co Groq neodhadl, dostane medián skutečných hodnot
+    median = sorted(znama.values())[len(znama) // 2]
+    for kod in chybi:
+        if kod not in odhady:
+            print(f"Odhad pro {kod} chybí, použije se medián {median:g}")
+            odhady[kod] = median
+    return title, paleta, odhady
 
 
 def vytvor_seznam_zemi():
     dataset, hodnoty = nacti_data()
-    title, paleta = vytvor_nazev(dataset, hodnoty)
-    barvy = obarvi({k: v for k, (v, _) in hodnoty.items()}, paleta)
+    chybi = sorted(set(EVROPA) - set(hodnoty) - MIKROSTATY)
+    title, paleta, odhady = zeptej_se_groqu(dataset, hodnoty, chybi)
+
+    vse = {k: v for k, (v, _) in hodnoty.items()}
+    vse.update(odhady)
+    barvy = obarvi(vse, paleta)
 
     roky = sorted({o[:4] for _, o in hodnoty.values()})
     rok = roky[-1] if len(roky) == 1 else f"{roky[0]}–{roky[-1]}"
+
+    countries = [
+        {"code": k, "name": EVROPA[k], "value": v, "obdobi": o, "odhad": False, "color": barvy[k]}
+        for k, (v, o) in hodnoty.items()
+    ] + [
+        {"code": k, "name": EVROPA[k], "value": v, "obdobi": None, "odhad": True, "color": barvy[k]}
+        for k, v in odhady.items()
+    ]
 
     return {
         "title": title,
         "unit": dataset["jednotka"],
         "popis": dataset["popis"],
-        "zdroj": f"Zdroj: Eurostat ({dataset['kod']}), {rok}",
+        "zdroj": f"Zdroj: Eurostat ({dataset['kod']}), {rok}; odhad pro {', '.join(chybi) or '-'}",
         "dataset": dataset["kod"],
         "paleta": paleta,
         "color_min": PALETY[paleta][0],
         "color_max": PALETY[paleta][1],
-        "countries": [
-            {"code": k, "name": EVROPA[k], "value": v, "obdobi": o, "color": barvy[k]}
-            for k, (v, o) in hodnoty.items()
-        ],
-        # státy bez dat se na mapě vykreslí šedě
-        "bez_dat": sorted(set(EVROPA) - set(hodnoty) - MIKROSTATY),
+        "countries": countries,
+        "odhadnute": chybi,
     }
 
 
@@ -175,7 +209,7 @@ if __name__ == "__main__":
 
     print(data["title"], f"({data['unit']})")
     print(data["popis"], "|", data["zdroj"])
-    print(f"{len(data['countries'])} států s daty, bez dat: {', '.join(data['bez_dat']) or '-'}",
+    print(f"{len(data['countries'])} států, odhadnuté: {', '.join(data['odhadnute']) or '-'}",
           "| paleta", data["paleta"])
     for c in sorted(data["countries"], key=lambda c: c["value"]):
-        print(" ", c["code"], c["color"], c["name"], c["value"], c["obdobi"])
+        print(" ", c["code"], c["color"], c["name"], c["value"], "odhad" if c["odhad"] else c["obdobi"])
