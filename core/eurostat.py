@@ -1,12 +1,3 @@
-"""Skutečná data z Eurostatu (veřejné API, bez klíče).
-
-Každá datová sada má:
-  kod      – kód tabulky v Eurostatu
-  filtr    – výběr řádků (pohlaví, jednotka...), aby na každý stát připadla jedna hodnota
-  popis    – co číslo znamená (anglicky, pro Groq a do data.json)
-  jednotka – jednotka (anglicky)
-  nasob    – volitelně: hodnotu vynásobit (např. 1e-6 -> miliony)
-"""
 import json
 import urllib.parse
 import urllib.request
