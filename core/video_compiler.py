@@ -16,7 +16,6 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
-import xml.etree.ElementTree as ET
 
 # Cesty k souborům
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -31,15 +30,11 @@ vystup = os.path.join(root_dir, "video.mp4")
 SIRKA, VYSKA = 1080, 1920
 FPS = 30
 DELKA = 15              # délka videa v sekundách
-SIRKA_MAPY = 1080       # mapa přes celou šířku videa
+SIRKA_MAPY = 1300       # přiblížení mapy; okraje východu se záměrně oříznou
+POSUN_MAPY_X = 40       # mírně doprava; západní okraj přitom zůstane u kraje obrazu
 ZTMAVENI = 0.45         # 0 = pozadí beze změny, 1 = úplně černé
 ROZOSTRENI = 20         # síla rozostření pozadí (0 = ostré)
 
-# Postupné odhalování: státy se rozsvěcují od nejmenší hodnoty po největší
-ODHALENI_START = 0.8    # kdy se rozsvítí první stát (s)
-ODHALENI_DELKA = 7.0    # za jak dlouho se rozsvítí všechny (s)
-MAX_KROKU = 25          # víc států najednou, když je jich hodně (méně obrázků k vykreslení)
-BARVA_SKRYTA = "#3A4654"   # barva státu, který ještě není odhalený
 HLASITOST = 0.8         # hlasitost hudby
 
 # Písmo s diakritikou (první, které existuje)
@@ -119,48 +114,6 @@ def text_filtr(soubor, font, velikost, y, vstup, vystup_stitek, od=0.0, box=True
     return f"[{vstup}]{f}[{vystup_stitek}]"
 
 
-def snimky_odhaleni(mapa_svg_soubor, data, tmp):
-    """Vykreslí mapu po krocích: v každém kroku se rozsvítí další státy
-    (od nejmenší hodnoty po největší). Vrací seznam (png, jak dlouho ho ukázat)."""
-    ET.register_namespace("", "http://www.w3.org/2000/svg")
-    strom = ET.parse(mapa_svg_soubor)
-    prvky = {}
-    for e in strom.getroot().iter():
-        kod = e.get("data-kod")
-        if kod:
-            prvky.setdefault(kod, []).append((e, e.get("fill"), e.get("display")))
-
-    poradi = [c["code"] for c in sorted(data["countries"], key=lambda c: c["value"])
-              if c["code"] in prvky]
-    pocet_kroku = min(MAX_KROKU, len(poradi)) or 1
-    skupiny = [poradi[round(i * len(poradi) / pocet_kroku):round((i + 1) * len(poradi) / pocet_kroku)]
-               for i in range(pocet_kroku)]
-
-    snimky = []
-    odhalene = set()
-    for krok in range(pocet_kroku + 1):         # krok 0 = vše šedé
-        if krok > 0:
-            odhalene.update(skupiny[krok - 1])
-        for kod, seznam in prvky.items():
-            for e, fill, display in seznam:
-                if kod in odhalene:
-                    if fill is not None:
-                        e.set("fill", fill)
-                    if display is None:
-                        e.attrib.pop("display", None)
-                elif e.tag.endswith("path"):
-                    e.set("fill", BARVA_SKRYTA)
-                else:                           # popisek ještě není vidět
-                    e.set("display", "none")
-        svg = os.path.join(tmp, f"krok{krok:02d}.svg")
-        png = os.path.join(tmp, f"krok{krok:02d}.png")
-        strom.write(svg, encoding="utf-8", xml_declaration=True)
-        svg_na_png(svg, png, SIRKA_MAPY)
-        trvani = ODHALENI_START if krok == 0 else ODHALENI_DELKA / pocet_kroku
-        snimky.append((png, trvani))
-    return snimky
-
-
 def vytvor_video(data):
     pozadi = nahodny_soubor(slozka_pozadi, PRIPONY_VIDEA)
     hudba = nahodny_soubor(slozka_hudba, PRIPONY_HUDBY)
@@ -181,14 +134,6 @@ def vytvor_video(data):
         pruhledna_mapa(mapa_svg, mapa_bez_more)
         svg_na_png(mapa_bez_more, mapa_png, SIRKA_MAPY)
 
-        # mapa jako sled obrázků (postupné odhalování států)
-        snimky = snimky_odhaleni(mapa_bez_more, data, tmp)
-        seznam_snimku = os.path.join(tmp, "snimky.txt")
-        with open(seznam_snimku, "w", encoding="utf-8") as f:
-            for png, trvani in snimky:
-                f.write(f"file '{png}'\nduration {trvani:.3f}\n")
-            f.write(f"file '{snimky[-1][0]}'\nduration {DELKA}\n")
-            f.write(f"file '{snimky[-1][0]}'\n")
         vyska_mapy = int(subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries", "stream=height",
              "-of", "default=nw=1:nk=1", mapa_png],
@@ -220,7 +165,7 @@ def vytvor_video(data):
             f"drawbox=x=0:y={y_pruh}:w=iw:h={vyska_pruhu}:color=black@0.45:t=fill[bg]",
             # mapa: plynulé objevení
             f"[1:v]fps={FPS},format=rgba,fade=t=in:st=0.1:d=0.5:alpha=1[mapa]",
-            f"[bg][mapa]overlay=(W-w)/2:{y_mapa}[v0]",
+            f"[bg][mapa]overlay=(W-w)/2+{POSUN_MAPY_X}:{y_mapa}[v0]",
         ]
         posledni = "v0"
         for i in range(len(radky)):
@@ -235,7 +180,7 @@ def vytvor_video(data):
         cmd = [
             "ffmpeg", "-y", "-loglevel", "error",
             "-ss", f"{start_pozadi:.2f}", "-stream_loop", "-1", "-i", pozadi,
-            "-f", "concat", "-safe", "0", "-i", seznam_snimku,
+            "-loop", "1", "-i", mapa_png,
             "-ss", f"{start_hudby:.2f}", "-i", hudba,
             "-filter_complex", ";".join(filtry),
             "-map", f"[{posledni}]", "-map", "[a]",       # zvuk z pozadí se nepoužije
