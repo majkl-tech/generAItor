@@ -1,13 +1,3 @@
-"""Složí výsledné video 1080x1920 (9:16).
-
-Vstupy (z předchozích kroků):
-  data.json            – výstup script.py (název, jednotka, státy s barvami)
-  assets/output.svg    – výstup SVGeditor.py (obarvená mapa)
-  assets/background/   – videa na pozadí, vybere se náhodně jedno
-  assets/music/        – hudba, vybere se náhodně jedna
-Výstup:
-  video.mp4
-"""
 import json
 import os
 import random
